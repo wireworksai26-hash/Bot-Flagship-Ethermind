@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="id" data-theme="light">
+<head>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23F2592B'/%3E%3Cpath d='M11 21 21 11M13 11h8v8' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Ethermind Admin</title>
+  <link rel="preload" href="fonts/Inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body>
+  <a class="skip" href="#view">Lewati ke konten</a>
+
+  <!-- Masuk -->
+  <section id="login" class="login" hidden>
+    <form id="login-form" class="card login-card" autocomplete="off" novalidate>
+      <div class="brand">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/><path d="M7 11.5L11.5 7"/></svg>
+        </span>
+        <span class="brand-name">Ethermind</span>
+      </div>
+      <div class="stack">
+        <h1>Masuk ke dasbor admin</h1>
+        <p class="muted">Masukkan token admin (<code>ADMIN_API_TOKEN</code> pada berkas <code>.env</code> server).</p>
+      </div>
+      <div class="field">
+        <label for="login-token">Token admin</label>
+        <input id="login-token" class="input" type="password" name="token" required autocomplete="current-password" spellcheck="false">
+      </div>
+      <p id="login-error" class="error-text" role="alert" hidden></p>
+      <button type="submit" id="login-submit" class="btn block">Masuk</button>
+    </form>
+  </section>
+
+  <!-- Aplikasi -->
+  <div id="app" class="app" hidden>
+    <header class="top">
+      <a class="brand" href="#/" aria-label="Ethermind, ke ringkasan">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/><path d="M7 11.5L11.5 7"/></svg>
+        </span>
+        <span class="brand-name">Ethermind</span>
+      </a>
+
+      <nav id="nav" class="pill-group nav" aria-label="Navigasi utama"></nav>
+
+      <div class="top-actions">
+        <div class="pill-group">
+          <button type="button" id="bell" class="icon-btn" aria-label="Perlu tindakan" aria-haspopup="true" aria-expanded="false" aria-controls="bell-panel">
+            <span id="bell-icon"></span>
+            <span id="bell-dot" class="dot" hidden></span>
+          </button>
+          <button type="button" id="theme-toggle" class="icon-btn" aria-label="Ganti tema"></button>
+        </div>
+        <div id="bell-panel" class="bell-panel" role="region" aria-label="Notifikasi perlu tindakan" hidden></div>
+        <button type="button" id="logout" class="user-pill" aria-label="Keluar dari dasbor">
+          <span class="avatar" aria-hidden="true">A</span>
+          <span class="who"><strong>Admin</strong><small>Keluar</small></span>
+        </button>
+      </div>
+    </header>
+
+    <main id="view" tabindex="-1" aria-live="polite" aria-busy="true"></main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="drawer" class="drawer" aria-labelledby="drawer-title">
+    <div id="drawer-body" class="drawer-body"></div>
+  </dialog>
+
+  <dialog id="modal" class="modal" aria-labelledby="modal-title">
+    <form method="dialog" id="modal-form" class="modal-body" novalidate>
+      <h2 id="modal-title"></h2>
+      <div id="modal-content" class="stack"></div>
+      <p id="modal-error" class="error-text" role="alert" hidden></p>
+      <div class="row end">
+        <button type="button" id="modal-cancel" class="btn soft">Batal</button>
+        <button type="submit" id="modal-ok" class="btn">Ya</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
