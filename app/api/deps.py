@@ -33,6 +33,23 @@ async def require_admin(request: Request) -> None:
     raise Unauthorized("Token admin tidak valid")
 
 
+async def require_super(request: Request) -> None:
+    """Hanya superadmin (developer): bearer SUPERADMIN_API_TOKEN atau sesi dasbor ber-role super."""
+    ctx = get_ctx(request)
+    token = ctx.settings.superadmin_api_token.get_secret_value()
+    if token and check_bearer(request.headers.get("authorization"), token):
+        return
+    session = read_session(ctx.settings, request.cookies.get(SESSION_COOKIE))
+    if session is not None and session["role"] == "super" and token:
+        if request.method not in SAFE_METHODS:
+            enforce_csrf(request, session)
+        return
+    if session is not None:
+        raise Forbidden("Hanya superadmin yang boleh mengakses ini")
+    await ctx.auth_fail_limiter.acheck(f"super:{client_ip(request)}")
+    raise Unauthorized("Token superadmin tidak valid")
+
+
 def require_feature(name: str):
     async def dep(request: Request) -> None:
         if not getattr(get_ctx(request).features, name):

@@ -4,13 +4,13 @@ import io
 import logging
 
 from fastapi import APIRouter, Depends, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.deps import get_ctx, load_user, miniapp_identity, require_feature
 from app.api.schemas import OrderIn, ServiceRequestIn
 from app.api.serializers import order_dict, product_dict, service_dict
 from app.errors import NotFoundError, ValidationFailed
-from app.models import Product
+from app.models import ChargeRecord, Order, Product
 from app.payments.registry import default_provider_for
 from app.security import WebAppUser
 from app.services import catalog, loyalty
@@ -18,6 +18,7 @@ from app.services import orders as osvc
 from app.services import service_requests as sr
 from app.services.charges import get_or_create_charge
 from app.services.checkout import start_checkout
+from app.services.paid_claim import claim_paid
 from app.states import OrderStatus, ProductKind
 
 log = logging.getLogger("miniapp")
@@ -46,12 +47,44 @@ async def me(request: Request, identity: WebAppUser = Depends(miniapp_identity))
         "data": {
             "tg_id": user.tg_id,
             "name": user.first_name,
+            "username": user.username,
+            "store_name": ctx.settings.store_name,
+            "tagline": ctx.settings.store_tagline,
+            "support_username": ctx.settings.support_username.strip().lstrip("@") or None,
             "points": points,
             "features": ctx.features.enabled(),
             "currencies": sorted({c for p in ctx.providers.values() for c in p.currencies}),
             "service_categories": sr.CATEGORIES if ctx.features.service_orders else None,
         }
     }
+
+
+@router.get("/profile")
+async def profile(request: Request, identity: WebAppUser = Depends(miniapp_identity)):
+    ctx = get_ctx(request)
+    async with ctx.db.begin() as s:
+        user = await load_user(ctx, s, identity)
+        rows = (await s.execute(
+            select(Order.status, Order.currency, func.count(Order.id), func.coalesce(func.sum(Order.total), 0))
+            .where(Order.user_id == user.id).group_by(Order.status, Order.currency)
+        )).all()
+        points = await loyalty.total_points(s, user) if ctx.features.loyalty else None
+        member_since = user.created_at
+    total = sum(r[2] for r in rows)
+    done = [r for r in rows if r[0] in (OrderStatus.PAID.value, OrderStatus.FULFILLED.value)]
+    open_orders = sum(r[2] for r in rows if r[0] == OrderStatus.PENDING.value)
+    return {"data": {
+        "tg_id": user.tg_id,
+        "username": user.username,
+        "name": user.first_name,
+        "member_since": member_since.isoformat() if member_since else None,
+        "orders_total": total,
+        "orders_paid": sum(r[2] for r in done),
+        "orders_open": open_orders,
+        "spent_idr": sum(r[3] for r in done if r[1] == "IDR"),
+        "spent_stars": sum(r[3] for r in done if r[1] == "XTR"),
+        "points": points,
+    }}
 
 
 @router.get("/products")
@@ -109,6 +142,24 @@ async def cancel(request: Request, public_id: str, identity: WebAppUser = Depend
         user = await load_user(ctx, s, identity)
         order = await osvc.cancel_order(s, public_id, user)
     return {"data": order_dict(order)}
+
+
+@router.post("/orders/{public_id}/claim-paid")
+async def claim_paid_route(request: Request, public_id: str, identity: WebAppUser = Depends(miniapp_identity)):
+    """Pembeli QRIS statis mengaku sudah bayar. Hanya memberi tahu admin; status pesanan tidak berubah."""
+    ctx = get_ctx(request)
+    async with ctx.db.begin() as s:
+        user = await load_user(ctx, s, identity)
+        order = await osvc.get_order(s, public_id, user=user)
+        charge = await s.scalar(select(ChargeRecord).where(ChargeRecord.order_id == order.id))
+    if order.status != OrderStatus.PENDING:
+        raise ValidationFailed("Pesanan ini tidak lagi menunggu pembayaran")
+    if charge is None or charge.provider != "qris_static":
+        raise ValidationFailed("Pesanan ini tidak dibayar lewat QRIS manual")
+    result = await claim_paid(ctx, order, tg_id=identity.tg_id, username=identity.username, first_name=identity.first_name)
+    if result == "failed":
+        raise ValidationFailed("Gagal menghubungi admin, coba lagi sebentar lagi")
+    return {"data": {"result": result}}
 
 
 @router.get("/orders/{public_id}/qr.png")

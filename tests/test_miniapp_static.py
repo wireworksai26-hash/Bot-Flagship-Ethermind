@@ -117,7 +117,7 @@ async def test_seed_is_idempotent(tmp_path):
 
     from app.db import Database
     from app.models import KnowledgeDoc, Product, StockItem
-    from scripts.seed import run
+    from scripts.seed import CATALOG, run
 
     s = make_settings(tmp_path)
     db = Database(s.database_url)
@@ -125,8 +125,8 @@ async def test_seed_is_idempotent(tmp_path):
     await run(s)
     await run(s)
     async with db.session() as sess:
-        assert await sess.scalar(select(func.count(Product.id))) == 3
-        assert await sess.scalar(select(func.count(StockItem.id))) == 10
+        assert await sess.scalar(select(func.count(Product.id))) == len(CATALOG)
+        assert await sess.scalar(select(func.count(StockItem.id))) == 15
         assert await sess.scalar(select(func.count(KnowledgeDoc.id))) == 1
     await db.drop_all()
     await db.dispose()

@@ -35,12 +35,12 @@ def _key(settings: Settings) -> bytes | None:
     return hmac.new(b"ethermind-admin-session-v1", token.encode(), hashlib.sha256).digest()
 
 
-def make_session(settings: Settings, *, now: float | None = None, ttl: int = SESSION_TTL_SECONDS) -> tuple[str, dict]:
+def make_session(settings: Settings, *, now: float | None = None, ttl: int = SESSION_TTL_SECONDS, role: str = "admin") -> tuple[str, dict]:
     key = _key(settings)
     if key is None:
         raise RuntimeError("ADMIN_API_TOKEN belum dikonfigurasi")
     now = time.time() if now is None else now
-    payload = {"exp": int(now) + ttl, "csrf": secrets.token_urlsafe(24), "sid": secrets.token_urlsafe(8)}
+    payload = {"exp": int(now) + ttl, "csrf": secrets.token_urlsafe(24), "sid": secrets.token_urlsafe(8), "role": role}
     body = _b64(json.dumps(payload, separators=(",", ":")).encode())
     sig = _b64(hmac.new(key, body.encode(), hashlib.sha256).digest())
     return f"{body}.{sig}", payload
@@ -61,7 +61,7 @@ def read_session(settings: Settings, cookie: str | None, *, now: float | None = 
         return None
     if exp <= (time.time() if now is None else now):
         return None
-    return {"exp": exp, "csrf": csrf, "sid": str(payload.get("sid", ""))}
+    return {"exp": exp, "csrf": csrf, "sid": str(payload.get("sid", "")), "role": "super" if payload.get("role") == "super" else "admin"}
 
 
 def check_origin(request: Request) -> None:

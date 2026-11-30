@@ -1,0 +1,11 @@
+# Konfigurasi Railway: satu service, satu replika (SQLite tidak boleh ditulis dua proses).
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+numReplicas = 1
+healthcheckPath = "/health"
+healthcheckTimeout = 60
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 5

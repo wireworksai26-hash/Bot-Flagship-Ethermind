@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
 from app import __version__
-from app.api import routes_admin, routes_admin_dashboard, routes_admin_session, routes_miniapp, routes_webhooks
+from app.api import routes_admin, routes_admin_dashboard, routes_admin_session, routes_miniapp, routes_superadmin, routes_webhooks
 from app.api.errors import install_error_handlers
 from app.bot.notifier import LogNotifier
 from app.config import Settings, load_settings
@@ -46,7 +46,7 @@ LANDING_CSP = (
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 MINIAPP_CSP = (
-    "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data: blob:; "
+    "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data: blob: https://t.me; "
     "connect-src 'self'; base-uri 'none'; form-action 'self'; "
     "frame-ancestors https://web.telegram.org https://webk.telegram.org https://webz.telegram.org"
 )
@@ -201,6 +201,7 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
     app.include_router(routes_admin_session.router)
     app.include_router(routes_admin.router)
     app.include_router(routes_admin_dashboard.router)
+    app.include_router(routes_superadmin.router)
     if settings.admin_dashboard and ADMIN_STATIC_DIR.exists():
         app.mount("/admin", StaticFiles(directory=ADMIN_STATIC_DIR, html=True), name="admin")
     if ctx.features.miniapp:

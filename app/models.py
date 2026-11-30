@@ -230,6 +230,41 @@ class PersonaSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class PackageFile(Base):
+    """File yang diserahkan developer ke klien menurut paket (basic/pro/flagship). `ref` = file_id Telegram atau URL."""
+
+    __tablename__ = "package_files"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tier: Mapped[str] = mapped_column(String(12), index=True)
+    title: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(8))
+    ref: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class PackageDelivery(Base):
+    """Catatan pengiriman paket ke klien. `order_public_id` unik: pengiriman otomatis paling banyak sekali per pesanan."""
+
+    __tablename__ = "package_deliveries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tg_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    tier: Mapped[str] = mapped_column(String(12))
+    order_public_id: Mapped[str | None] = mapped_column(String(32), unique=True)
+    sent_by: Mapped[str] = mapped_column(String(64))
+    files_count: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class PackageSetting(Base):
+    __tablename__ = "package_settings"
+
+    tier: Mapped[str] = mapped_column(String(12), primary_key=True)
+    auto_send: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class ProcessedUpdate(Base):
     __tablename__ = "processed_updates"
 

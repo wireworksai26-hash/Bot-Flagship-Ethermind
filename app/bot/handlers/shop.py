@@ -20,10 +20,12 @@ from app.bot.common import STATUS_LABEL, local_time, order_summary, reply
 from app.context import AppContext
 from app.errors import NotFoundError, ValidationFailed
 from app.models import Order, Product
+from app.payments.registry import default_provider_for
 from app.security import WebAppUser
 from app.services import catalog
 from app.services import orders as osvc
 from app.services.checkout import start_checkout
+from app.services.paid_claim import claim_paid
 from app.services.payment_flow import process_confirmed_payment
 from app.services.users import upsert_user
 from app.states import OrderStatus, ProductKind
@@ -135,6 +137,9 @@ def order_kb(ctx: AppContext, order: Order) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="Cek status", callback_data=f"st:{order.public_id}"),
         InlineKeyboardButton(text="Batalkan", callback_data=f"cx:{order.public_id}"),
     )
+    idr = default_provider_for(ctx.providers, "IDR") if order.currency == "IDR" else None
+    if idr is not None and idr.name == "qris_static":
+        kb.row(InlineKeyboardButton(text="Saya sudah bayar", callback_data=f"paid:{order.public_id}"))
     if not ctx.settings.is_prod and "mock" in ctx.providers and order.currency == "IDR":
         kb.row(InlineKeyboardButton(text="Simulasikan pembayaran (demo)", callback_data=f"sim:{order.public_id}"))
     kb.row(_back())
@@ -195,6 +200,25 @@ async def cb_cancel(cb: CallbackQuery, ctx: AppContext, identity: WebAppUser) ->
         order = await osvc.cancel_order(s, pid, user)
     await cb.answer("Pesanan dibatalkan.")
     await cb.message.answer(f"Pesanan {order.public_id} dibatalkan.")
+
+
+@router.callback_query(F.data.startswith("paid:"))
+async def cb_said_paid(cb: CallbackQuery, ctx: AppContext, identity: WebAppUser) -> None:
+    """Pembeli menekan 'Saya sudah bayar' (QRIS statis): beri tahu admin agar mengecek mutasi. Tidak mengubah status pesanan."""
+    _, pid = _parts(cb.data, 2)
+    order = await _own_order(ctx, identity, pid)
+    if order.status != OrderStatus.PENDING:
+        await cb.answer(f"Status pesanan: {STATUS_LABEL.get(order.status, order.status)}", show_alert=True)
+        return
+    result = await claim_paid(
+        ctx, order, tg_id=identity.tg_id, username=identity.username, first_name=identity.first_name, bot=cb.bot
+    )
+    messages = {
+        "sent": "Admin diberi tahu. Pesanan diproses setelah pembayaran terkonfirmasi.",
+        "cooldown": "Admin sudah diberi tahu. Mohon tunggu sebentar.",
+        "failed": "Gagal menghubungi admin, coba lagi.",
+    }
+    await cb.answer(messages[result], show_alert=True)
 
 
 @router.callback_query(F.data.startswith("sim:"))

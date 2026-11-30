@@ -57,4 +57,12 @@ async def start_checkout(
             user = await upsert_user(s, identity.tg_id, identity.username, identity.first_name)
             await osvc.cancel_order(s, order.public_id, user)
         raise
+    if charge.provider == "qris_static" and existing is None:
+        try:
+            await ctx.notifier.alert_admins(
+                f"Pesanan baru {order.public_id} menunggu pembayaran QRIS: Rp{order.total:,}".replace(",", ".")
+                + f" Cek mutasi merchant, lalu /bayar {order.public_id}"
+            )
+        except Exception:
+            log.exception("Gagal memberi tahu admin soal pesanan %s", order.public_id)
     return CheckoutResult(order=order, charge=charge, reused=existing is not None)

@@ -40,15 +40,17 @@ async def login(request: Request, response: Response, body: LoginIn):
     expected = ctx.settings.admin_api_token.get_secret_value()
     if not expected:
         raise NotConfigured("Dashboard admin belum dikonfigurasi (ADMIN_API_TOKEN kosong)", code="admin_not_configured")
-    if not constant_time_equals(body.token, expected):
+    super_token = ctx.settings.superadmin_api_token.get_secret_value()
+    role = "super" if super_token and constant_time_equals(body.token, super_token) else "admin"
+    if role == "admin" and not constant_time_equals(body.token, expected):
         await ctx.auth_fail_limiter.acheck(f"login:{client_ip(request)}")
         raise Unauthorized("Token admin salah")
-    cookie, payload = make_session(ctx.settings)
+    cookie, payload = make_session(ctx.settings, role=role)
     response.set_cookie(
         SESSION_COOKIE, cookie, max_age=SESSION_TTL_SECONDS, httponly=True, secure=_secure(request),
         samesite="strict", path="/api/v1/admin",
     )
-    return {"data": {"authenticated": True, "csrf": payload["csrf"], "expires_at": _iso(payload["exp"])}}
+    return {"data": {"authenticated": True, "csrf": payload["csrf"], "expires_at": _iso(payload["exp"]), "role": role}}
 
 
 @router.get("")
@@ -56,7 +58,7 @@ async def status(request: Request):
     session = read_session(get_ctx(request).settings, request.cookies.get(SESSION_COOKIE))
     if session is None:
         return {"data": {"authenticated": False}}
-    return {"data": {"authenticated": True, "csrf": session["csrf"], "expires_at": _iso(session["exp"])}}
+    return {"data": {"authenticated": True, "csrf": session["csrf"], "expires_at": _iso(session["exp"]), "role": session["role"]}}
 
 
 @router.delete("")

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import BaseFilter, Command, CommandObject
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 from sqlalchemy import func, select
 
 from app.bot.common import order_summary
@@ -11,7 +11,7 @@ from app.errors import ValidationFailed
 from app.models import Order, Ticket
 from app.services import ai as ai_svc
 from app.services import orders as osvc
-from app.services.admin_ops import approve_and_deliver, fulfill_order, refund_order
+from app.services.admin_ops import approve_and_deliver, fulfill_order, mark_paid_manual, refund_order
 from app.services.users import set_banned
 from app.states import OrderStatus
 from app.util import format_money
@@ -20,11 +20,13 @@ from app.workers import run_once
 
 class IsAdmin(BaseFilter):
     async def __call__(self, message: Message, ctx: AppContext) -> bool:
-        return bool(message.from_user and message.from_user.id in ctx.settings.admin_id_set)
+        uid = message.from_user.id if message.from_user else None
+        return uid is not None and (uid in ctx.settings.admin_id_set or uid in ctx.settings.superadmin_id_set)
 
 
 router = Router(name="admin")
 router.message.filter(IsAdmin())
+router.callback_query.filter(IsAdmin())
 
 
 def _arg(command: CommandObject, name: str) -> str:
@@ -61,6 +63,21 @@ async def show_order(message: Message, ctx: AppContext, command: CommandObject) 
 async def approve(message: Message, ctx: AppContext, command: CommandObject) -> None:
     order = await approve_and_deliver(ctx, _arg(command, "KODE"), actor=f"tg:{message.from_user.id}")
     await message.answer(f"Disetujui. Status: {order.status}")
+
+
+@router.message(Command("bayar"))
+async def mark_paid(message: Message, ctx: AppContext, command: CommandObject) -> None:
+    order = await mark_paid_manual(ctx, _arg(command, "KODE"), actor=f"tg:{message.from_user.id}")
+    await message.answer(f"Pesanan {order.public_id} ditandai lunas. Status: {order.status}")
+
+
+@router.callback_query(F.data.startswith("apay:"))
+async def cb_mark_paid(cb: CallbackQuery, ctx: AppContext) -> None:
+    code = (cb.data or "").split(":", 1)[1][:32]
+    order = await mark_paid_manual(ctx, code, actor=f"tg:{cb.from_user.id}")
+    await cb.answer(f"{order.public_id}: {order.status}", show_alert=True)
+    if cb.message is not None:
+        await cb.message.edit_text(f"{cb.message.text}\n\nDikonfirmasi lunas oleh {cb.from_user.id}. Status: {order.status}")
 
 
 @router.message(Command("refund"))

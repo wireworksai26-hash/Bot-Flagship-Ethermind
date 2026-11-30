@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.config import Settings
 from app.payments.base import PaymentProvider
 from app.payments.midtrans import MidtransQrisProvider
+from app.payments.qris_static import StaticQrisProvider
 from app.payments.signed import SignedWebhookProvider
 from app.payments.stars import RefundFn, StarsProvider
 
@@ -13,6 +14,8 @@ def build_providers(settings: Settings, *, stars_refund: RefundFn | None = None)
     for name in settings.provider_names:
         if name in ("mock", "qris"):
             providers[name] = SignedWebhookProvider(name, secret, settings.payment_tolerance_seconds)
+        elif name == "qris_static":
+            providers[name] = StaticQrisProvider(settings.qris_static_payload)
         elif name == "midtrans":
             providers[name] = MidtransQrisProvider(
                 settings.midtrans_server_key.get_secret_value(),

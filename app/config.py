@@ -16,7 +16,7 @@ TIER_PRESETS: dict[str, dict[str, bool]] = {
     "custom": dict(shop=False, service_orders=False, ai=False, miniapp=False, loyalty=False),
 }
 
-KNOWN_PROVIDERS = {"mock", "qris", "stars", "midtrans"}
+KNOWN_PROVIDERS = {"mock", "qris", "stars", "midtrans", "qris_static"}
 _SECRET_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 
 
@@ -46,9 +46,17 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./data/app.db"
     admin_ids: str = ""
     admin_api_token: SecretStr = SecretStr("")
+    # Superadmin = developer: mengelola file paket dan mengirimnya ke klien. Kosong = fitur nonaktif.
+    superadmin_ids: str = ""
+    superadmin_api_token: SecretStr = SecretStr("")
+    # Branding yang bisa diubah klien tanpa menyentuh kode
+    store_name: str = "Ethermind"
+    store_tagline: str = "Belanja produk digital, bayar, langsung terkirim."
+    support_username: str = ""  # tanpa @, tombol "Hubungi admin" di mini app
     payment_hmac_secret: SecretStr = SecretStr("")
     payment_providers: str = "mock"
     payment_tolerance_seconds: int = 300
+    qris_static_payload: str = ""
     midtrans_server_key: SecretStr = SecretStr("")
     midtrans_base_url: str = "https://api.sandbox.midtrans.com"
     midtrans_acquirer: Literal["gopay", "airpay shopee"] = "gopay"
@@ -111,6 +119,10 @@ class Settings(BaseSettings):
         return frozenset(int(p) for p in self.admin_ids.split(",") if p.strip())
 
     @property
+    def superadmin_id_set(self) -> frozenset[int]:
+        return frozenset(int(p) for p in self.superadmin_ids.split(",") if p.strip())
+
+    @property
     def provider_names(self) -> list[str]:
         return [p.strip() for p in self.payment_providers.split(",") if p.strip()]
 
@@ -135,6 +147,16 @@ class Settings(BaseSettings):
         for p in self.admin_ids.split(","):
             if p.strip() and not p.strip().lstrip("-").isdigit():
                 raise ValueError("ADMIN_IDS harus berisi angka dipisah koma")
+        for p in self.superadmin_ids.split(","):
+            if p.strip() and not p.strip().lstrip("-").isdigit():
+                raise ValueError("SUPERADMIN_IDS harus berisi angka dipisah koma")
+        sa_token = self.superadmin_api_token.get_secret_value()
+        if sa_token and sa_token == self.admin_api_token.get_secret_value():
+            raise ValueError("SUPERADMIN_API_TOKEN harus berbeda dari ADMIN_API_TOKEN")
+        if self.is_prod and sa_token and len(sa_token) < 24:
+            raise ValueError("SUPERADMIN_API_TOKEN minimal 24 karakter di produksi")
+        if len(self.store_name.strip()) > 40 or not self.store_name.strip():
+            raise ValueError("STORE_NAME 1-40 karakter")
         unknown = set(self.provider_names) - KNOWN_PROVIDERS
         if unknown:
             raise ValueError(f"PAYMENT_PROVIDERS tidak dikenal: {sorted(unknown)}")
@@ -163,6 +185,12 @@ class Settings(BaseSettings):
             raise ValueError("TELEGRAM_WEBHOOK_SECRET hanya boleh A-Z a-z 0-9 _ -")
         if self.redis_url and not self.redis_url.startswith(("redis://", "rediss://", "unix://")):
             raise ValueError("REDIS_URL harus berawalan redis:// atau rediss://")
+        if "qris_static" in self.provider_names:
+            from app.payments.qris_static import validate_static_payload
+
+            if not self.qris_static_payload.strip():
+                raise ValueError("QRIS_STATIC_PAYLOAD wajib jika PAYMENT_PROVIDERS memuat qris_static")
+            validate_static_payload(self.qris_static_payload)
         if "midtrans" in self.provider_names:
             if not self.midtrans_server_key.get_secret_value():
                 raise ValueError("MIDTRANS_SERVER_KEY wajib jika PAYMENT_PROVIDERS memuat midtrans")

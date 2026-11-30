@@ -164,3 +164,50 @@ Pengamanan: aturan inti (jawab hanya dari konteks, balas `TIDAK_TAHU` bila tidak
 
 Batas: persona hanya berpengaruh bila `AI_PROVIDER` bukan `extractive`. Bot ini menjawab satu pertanyaan per giliran tanpa riwayat, jadi ringkasan memori dan sliding window dari panduan belum diterapkan. Pemicu "gagal paham dua kali berturut-turut" juga butuh riwayat dan belum ada.
 
+
+## QRIS dinamis tanpa gateway (`qris_static`)
+
+Untuk uji coba atau toko kecil: QRIS statis merchant (mis. GoPay Merchant) dijadikan dinamis per pesanan di `app/payments/qris_static.py`. Tag 01 menjadi `12`, nominal disisipkan di tag 54, CRC16 dihitung ulang, lalu dirender sebagai QR.
+
+```
+PAYMENT_PROVIDERS=qris_static,stars
+QRIS_STATIC_PAYLOAD=000201...   # string hasil scan QR statis merchant (bukan gambar)
+```
+
+Aplikasi gagal start bila string tidak utuh, CRC salah, atau sudah memuat nominal.
+
+**Tidak ada konfirmasi otomatis.** Tanpa gateway, bot tidak tahu pembeli sudah bayar. Admin mendapat notifikasi pesanan baru, mengecek mutasi di aplikasi merchant, lalu menandai lunas: `/bayar KODE` di bot, tombol "Tandai lunas (QRIS)" di dasbor, atau `POST /api/v1/admin/orders/{id}/mark-paid`. Hanya pesanan `pending` yang dibuat lewat `qris_static` yang bisa ditandai. Notifikasi ke admin: (1) saat pesanan dibuat, (2) saat pembeli menekan tombol "Saya sudah bayar", disertai tombol "Konfirmasi lunas" (jeda 3 menit per pesanan agar tidak spam). Klaim pembeli tidak mengubah status pesanan; hanya admin yang bisa mengonfirmasi. Bot **tidak bisa** mendeteksi QR dipindai atau uang masuk, karena QRIS statis tidak memberi sinyal apa pun. Nominal tidak unik per pesanan, jadi cocokkan mutasi dengan waktu dan nominal. Refund manual lewat aplikasi merchant. **Belum diuji dengan scan dan bayar sungguhan.**
+
+## Superadmin (developer): file per paket
+
+Peran terpisah dari admin toko. Developer menyimpan file serah-terima per paket (basic, pro, flagship) lalu mengirimnya ke klien. Paket lebih tinggi ikut berisi file paket di bawahnya (pro = basic + pro, flagship = semuanya).
+
+```
+SUPERADMIN_IDS=<ID Telegram developer>
+SUPERADMIN_API_TOKEN=<acak, beda dari ADMIN_API_TOKEN, 24+ karakter di produksi>
+```
+
+Kosongkan keduanya untuk menonaktifkan fitur. Superadmin juga boleh memakai semua perintah admin.
+
+**Lewat bot** (`/superhelp` menampilkan bantuan):
+- Kirim file ke bot dengan keterangan `basic Judul file` (atau `pro` / `flagship`): file tersimpan ke paket itu.
+- `/paketfile [paket]` daftar, `/hapusfile ID` hapus.
+- `/kirimpaket ID_TELEGRAM|KODE_PESANAN paket` kirim ke klien (klien harus sudah menekan Start di bot).
+- `/autopaket paket on|off` kirim otomatis saat pesanan produk `PAKET-*-DP` lunas (mati secara bawaan, paling banyak sekali per pesanan; DP 50% sudah dianggap lunas, jadi nyalakan hanya bila memang ingin file terkirim di DP).
+
+**Lewat dasbor:** masuk di `/admin` dengan `SUPERADMIN_API_TOKEN`; menu **Paket & File** muncul hanya untuk superadmin. Di sana: tambah tautan, hapus file, kirim paket, atur pengiriman otomatis, dan lihat riwayat. File dokumen sendiri hanya bisa diunggah lewat bot (Telegram menyimpan file_id-nya); dasbor tidak menerima unggahan.
+
+API: `/api/v1/admin/super/packages` (GET, `files` POST/DELETE, `auto` PUT, `send` POST) dengan `Authorization: Bearer <SUPERADMIN_API_TOKEN>` atau sesi dasbor superadmin. Tabel baru: `package_files`, `package_deliveries`, `package_settings` (migrasi `0003`).
+
+## Mini app: profil dan kustomisasi
+
+Tab **Profil**: nama, username, foto, status Premium, ID Telegram, bahasa, tanggal bergabung, jumlah pesanan, total belanja, poin, tombol pesanan saya, hubungi admin, ganti tema, tutup. Foto profil diambil dari `t.me` (CSP mini app mengizinkan gambar dari `https://t.me` saja); bila gagal tampil inisial. Katalog punya filter **Produk digital** dan **Jasa dan paket**. Pembeli QRIS manual punya tombol **Saya sudah bayar** di sheet pembayaran.
+
+Yang bisa diubah klien tanpa menyentuh kode:
+- Modul dan tier: `TIER` dan `FEATURE_*`.
+- Merek: `STORE_NAME`, `STORE_TAGLINE`, `SUPPORT_USERNAME`.
+- Persona asisten AI: dasbor, menu Persona AI.
+- Produk, stok, harga, FAQ: dasbor.
+- Metode bayar: `PAYMENT_PROVIDERS`.
+
+Belum diuji: tampilan mini app dan halaman Paket & File di peramban/Telegram sungguhan (yang teruji: sintaks, endpoint, dan tes otomatis); pengiriman file ke Telegram sungguhan.

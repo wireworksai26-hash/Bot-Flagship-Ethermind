@@ -5,6 +5,7 @@ import logging
 from app.context import AppContext
 from app.payments.base import WebhookEvent
 from app.services.delivery import deliver_order
+from app.services.packages import auto_send_for_order
 from app.services.payments import Outcome, PaymentResult, confirm_payment
 
 log = logging.getLogger("payment_flow")
@@ -62,6 +63,7 @@ async def process_confirmed_payment(
             await deliver_order(ctx.db, ctx.notifier, ctx.settings, result.order.id)
         except Exception:
             log.exception("Pengiriman inline gagal; worker akan mencoba lagi")
+        await auto_send_for_order(ctx, result.order.public_id)
     return result
 
 

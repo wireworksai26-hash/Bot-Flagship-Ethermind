@@ -7,7 +7,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.types import BotCommand
 
-from app.bot.handlers import admin, ai, fallback, loyalty, service, shop, start
+from app.bot.handlers import admin, ai, fallback, loyalty, service, shop, start, superadmin
 from app.bot.middlewares import ContextMiddleware, ErrorMiddleware
 from app.config import Features, Settings
 from app.context import AppContext
@@ -33,6 +33,7 @@ def build_dispatcher(ctx: AppContext) -> Dispatcher:
     dp.update.outer_middleware(ErrorMiddleware())
     dp.update.outer_middleware(ContextMiddleware(ctx))
     f = ctx.features
+    _attach(dp, superadmin.router)
     _attach(dp, admin.router)
     _attach(dp, start.router)
     if f.shop:

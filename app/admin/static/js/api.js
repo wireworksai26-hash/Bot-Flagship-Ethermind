@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-export const auth = { csrf: null, expiresAt: null, onExpired: () => {} };
+export const auth = { csrf: null, expiresAt: null, role: "admin", onExpired: () => {} };
 
 async function request(path, { method = "GET", body, params } = {}) {
   const url = new URL(BASE + path, window.location.origin);
@@ -43,6 +43,7 @@ export async function checkSession() {
   const { data } = await request("/session");
   auth.csrf = data.authenticated ? data.csrf : null;
   auth.expiresAt = data.authenticated ? data.expires_at : null;
+  auth.role = data.authenticated && data.role === "super" ? "super" : "admin";
   return data.authenticated;
 }
 
@@ -50,6 +51,7 @@ export async function login(token) {
   const { data } = await request("/session", { method: "POST", body: { token } });
   auth.csrf = data.csrf;
   auth.expiresAt = data.expires_at;
+  auth.role = data.role === "super" ? "super" : "admin";
 }
 
 export async function logout() {

@@ -119,9 +119,18 @@ export async function render({ view, params, navigate, refreshBell }) {
       await refresh();
     }) }, "Tandai selesai");
 
+    const markPaid = h("button", { type: "button", class: "btn", onclick: (e) => busy(e.currentTarget, async () => {
+      const ok = await confirmAction({ title: "Pembayaran sudah masuk?", message: `Pastikan mutasi merchant menunjukkan ${money(o.total, o.currency)} untuk pesanan ${o.id}. Pesanan dianggap lunas dan produk dikirim.`, confirmLabel: "Tandai lunas" });
+      if (!ok) return;
+      await post(`/orders/${encodeURIComponent(o.id)}/mark-paid`);
+      toast("Pesanan ditandai lunas");
+      await refresh();
+    }) }, [icon("check"), "Tandai lunas (QRIS)"]);
+
     const hasManual = o.lines.some((l) => l.kind === "manual");
     const actions = h("div", { class: "actions" },
       o.status === "needs_review" ? approve : null,
+      o.status === "pending" ? markPaid : null,
       ["paid", "fulfilled", "needs_review"].includes(o.status) ? refund : null,
       o.status === "paid" && o.delivery && o.delivery.status === "sent" && hasManual ? fulfill : null);
 

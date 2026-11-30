@@ -27,7 +27,7 @@ from app.services import catalog, orders as osvc
 from app.services import service_requests as sr
 from app.services.audit import audit
 from app.services.payment_flow import process_confirmed_payment
-from app.services.admin_ops import approve_and_deliver, fulfill_order, refund_order
+from app.services.admin_ops import approve_and_deliver, fulfill_order, mark_paid_manual, refund_order
 from app.services.payments import mark_duplicate_charge_refunded
 from app.services.privacy import anonymize_user
 from app.services.users import set_banned
@@ -137,6 +137,12 @@ async def get_order(request: Request, public_id: str):
 @router.post("/orders/{public_id}/approve")
 async def approve(request: Request, public_id: str):
     order = await approve_and_deliver(get_ctx(request), public_id)
+    return {"data": order_dict(order, admin=True)}
+
+
+@router.post("/orders/{public_id}/mark-paid")
+async def mark_paid(request: Request, public_id: str):
+    order = await mark_paid_manual(get_ctx(request), public_id)
     return {"data": order_dict(order, admin=True)}
 
 

@@ -4,9 +4,12 @@ import { closeDrawer, empty, errorMessage, initTheme, skeletons, toast } from ".
 
 const $ = (id) => document.getElementById(id);
 const PAGES = [["overview", "Ringkasan"], ["orders", "Pesanan"], ["users", "Pembeli"], ["services", "Jasa"], ["tickets", "Tiket AI"], ["persona", "Persona AI"], ["products", "Produk"], ["audit", "Audit"]];
+const SUPER_PAGES = [["packages", "Paket & File"]];
+const pagesFor = () => (auth.role === "super" ? [...PAGES, ...SUPER_PAGES] : PAGES);
 const LOADERS = {
   overview: () => import("./pages/overview.js"), orders: () => import("./pages/orders.js"), users: () => import("./pages/users.js"),
   services: () => import("./pages/services.js"), tickets: () => import("./pages/tickets.js"), persona: () => import("./pages/persona.js"), products: () => import("./pages/products.js"), audit: () => import("./pages/audit.js"),
+  packages: () => import("./pages/packages.js"),
 };
 
 const view = $("view");
@@ -60,7 +63,8 @@ async function refreshBell(count) {
 // ---- Rute ----
 function parseHash() {
   const [page, ...params] = window.location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  return { page: LOADERS[page] ? page : "overview", params: params.filter(Boolean) };
+  const allowed = pagesFor().some(([id]) => id === page);
+  return { page: allowed ? page : "overview", params: params.filter(Boolean) };
 }
 
 export function navigate(page, ref = "", silent = false) {
@@ -71,7 +75,7 @@ export function navigate(page, ref = "", silent = false) {
 }
 
 function drawNav(current) {
-  $("nav").replaceChildren(...PAGES.map(([id, label]) => {
+  $("nav").replaceChildren(...pagesFor().map(([id, label]) => {
     const b = h("button", { type: "button", onclick: () => navigate(id) }, label);
     if (id === current) b.setAttribute("aria-current", "page");
     return b;

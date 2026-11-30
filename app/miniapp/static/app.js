@@ -4,7 +4,7 @@
   const tg = window.Telegram && window.Telegram.WebApp;
   const API = "/api/v1/miniapp";
   const state = {
-    tab: "catalog", me: null, products: [], cart: new Map(), currency: "IDR", query: "",
+    tab: "catalog", me: null, products: [], cart: new Map(), currency: "IDR", query: "", group: "all",
     order: null, poll: null, tick: null,
   };
 
@@ -35,6 +35,8 @@
     star: [["path", { d: "M12 2l2.9 6.3 6.9.7-5.2 4.6 1.5 6.8L12 17l-6.1 3.4 1.5-6.8L2.2 9l6.9-.7z" }]],
     briefcase: [["rect", { x: 2, y: 7, width: 20, height: 14, rx: 2 }], ["path", { d: "M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" }]],
     moon: [["path", { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }]],
+    user: [["path", { d: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" }], ["circle", { cx: 12, cy: 7, r: 4 }]],
+    chat: [["path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }]],
     sun: [["circle", { cx: 12, cy: 12, r: 4 }], ["path", { d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" }]],
   };
 
@@ -187,7 +189,8 @@
     const list = h("div", { class: "stack" });
     const draw = () => {
       const q = state.query.trim().toLowerCase();
-      const shown = state.products.filter((p) => !q || p.name.toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q));
+      const inGroup = (p) => state.group === "all" || (state.group === "service" ? p.kind === "manual" : p.kind !== "manual");
+      const shown = state.products.filter((p) => inGroup(p) && (!q || p.name.toLowerCase().includes(q) || (p.description || "").toLowerCase().includes(q)));
       if (!state.products.length) return list.replaceChildren(empty("bag", "Belum ada produk", "Produk akan muncul di sini setelah admin menambahkannya."));
       if (!shown.length) return list.replaceChildren(empty("search", "Tidak ditemukan", `Tidak ada produk untuk "${state.query}".`));
       list.replaceChildren(...shown.map(productCard));
@@ -196,8 +199,20 @@
       type: "search", placeholder: "Cari produk", "aria-label": "Cari produk", value: state.query, autocomplete: "off",
       oninput: (e) => { state.query = e.target.value; draw(); },
     });
+    const hasDigital = state.products.some((p) => p.kind !== "manual");
+    const hasService = state.products.some((p) => p.kind === "manual");
+    const chips = hasDigital && hasService
+      ? h("div", { class: "chips", role: "group", "aria-label": "Kelompok produk" },
+        ...[["all", "Semua"], ["digital", "Produk digital"], ["service", "Jasa dan paket"]].map(([id, label]) =>
+          h("button", { type: "button", "aria-pressed": String(state.group === id), onclick: (e) => {
+            state.group = id;
+            chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", "false"));
+            e.currentTarget.setAttribute("aria-pressed", "true");
+            draw();
+          } }, label)))
+      : null;
     draw();
-    view.replaceChildren(h("div", { class: "search" }, icon("search"), input), list);
+    view.replaceChildren(h("div", { class: "search" }, icon("search"), input), chips, list);
   }
 
   // ---- Keranjang ----
@@ -312,6 +327,17 @@
     if (done) parts.push(h("p", { text: "Pembayaran diterima. Produk dikirim ke chat bot Telegram Anda." }));
     if (o.status === "needs_review") parts.push(h("p", { text: "Pembayaran sedang ditinjau admin. Anda akan dihubungi lewat bot." }));
 
+    if (pending && o.payment && o.payment.provider === "qris_static") {
+      parts.push(h("button", { type: "button", class: "btn block", onclick: (e) => guarded(async () => {
+        e.currentTarget.disabled = true;
+        try {
+          const r = await api(`/orders/${o.id}/claim-paid`, { method: "POST" });
+          toast(r.result === "cooldown" ? "Admin sudah diberi tahu. Mohon tunggu sebentar." : "Admin diberi tahu. Pesanan diproses setelah pembayaran terkonfirmasi.");
+        } finally {
+          setTimeout(() => { e.currentTarget.disabled = false; }, 5000);
+        }
+      }) }, "Saya sudah bayar"));
+    }
     if (pending && o.currency === "XTR") {
       parts.push(h("button", { type: "button", class: "btn block", onclick: () => guarded(() => payStars(o.id)) }, "Bayar dengan Stars"));
     }
@@ -344,6 +370,67 @@
         h("hr", { class: "divider" }),
         h("div", { class: "row" }, h("span", { class: "muted", text: new Date(o.created_at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) }), h("span", { class: "price tnum", text: money(o.total, o.currency) })),
         o.status === "pending" ? h("button", { type: "button", class: "btn", onclick: () => guarded(async () => openPayment(await api(`/orders/${o.id}`))) }, "Lanjutkan pembayaran") : null)));
+  }
+
+  // ---- Profil ----
+  const fmtIdr = (n) => idr(n || 0);
+
+  function avatar(user, name) {
+    const initial = (name || "?").trim().charAt(0).toUpperCase() || "?";
+    const fallback = h("div", { class: "avatar big", "data-kind": "link", "aria-hidden": "true", text: initial });
+    if (!user || !user.photo_url) return fallback;
+    const img = h("img", { class: "avatar-img", src: user.photo_url, alt: "", width: 72, height: 72, referrerpolicy: "no-referrer" });
+    img.addEventListener("error", () => img.replaceWith(fallback));
+    return img;
+  }
+
+  async function renderProfile() {
+    view.replaceChildren(...skeletons());
+    const p = await guarded(() => api("/profile"));
+    if (!p) return view.replaceChildren(empty("user", "Gagal memuat profil", "Coba buka ulang tab ini."));
+    const u = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) || null;
+    const fullName = u ? [u.first_name, u.last_name].filter(Boolean).join(" ") : (p.name || "Pengguna");
+    const username = (u && u.username) || p.username;
+    const stat = (label, value) => h("div", { class: "stat" }, h("strong", { class: "tnum", text: String(value) }), h("span", { class: "muted", text: label }));
+    const kv = (label, value) => h("div", { class: "row" }, h("span", { class: "muted", text: label }), h("span", { class: "tnum", text: String(value) }));
+    const since = p.member_since ? new Date(p.member_since).toLocaleDateString("id-ID", { dateStyle: "long" }) : "-";
+    const me = state.me || {};
+
+    const header = h("section", { class: "card profile" },
+      avatar(u, fullName),
+      h("div", { class: "grow" },
+        h("h2", { text: fullName || "Pengguna" }),
+        username ? h("p", { class: "muted", text: `@${username}` }) : null,
+        h("div", { class: "badges" },
+          u && u.is_premium ? h("span", { class: "badge ok", text: "Telegram Premium" }) : null,
+          p.orders_open ? h("span", { class: "badge warn", text: `${p.orders_open} menunggu bayar` }) : null)));
+
+    const stats = h("section", { class: "card" },
+      h("div", { class: "stats" },
+        stat("Pesanan", p.orders_total),
+        stat("Selesai dibayar", p.orders_paid),
+        p.points != null ? stat("Poin", p.points) : stat("Belanja", fmtIdr(p.spent_idr))),
+      p.points != null ? h("div", { class: "row" }, h("span", { class: "muted", text: "Total belanja" }), h("span", { class: "tnum", text: fmtIdr(p.spent_idr) })) : null,
+      p.spent_stars ? h("div", { class: "row" }, h("span", { class: "muted", text: "Belanja dengan Stars" }), h("span", { class: "tnum", text: `${p.spent_stars} Stars` })) : null);
+
+    const details = h("section", { class: "card" },
+      h("h2", { text: "Akun Telegram" }),
+      kv("ID Telegram", p.tg_id),
+      kv("Bahasa", (u && u.language_code) || "-"),
+      kv("Bergabung", since));
+
+    const actions = h("section", { class: "card" },
+      h("h2", { text: "Pengaturan" }),
+      h("button", { type: "button", class: "btn soft block", onclick: () => setTab("orders") }, [icon("receipt"), "Pesanan saya"]),
+      me.support_username ? h("button", { type: "button", class: "btn soft block", onclick: () => {
+        const url = `https://t.me/${me.support_username}`;
+        if (tg && tg.openTelegramLink) tg.openTelegramLink(url); else window.open(url, "_blank", "noopener");
+      } }, [icon("chat"), "Hubungi admin"]) : null,
+      h("button", { type: "button", class: "btn soft block", onclick: () => $("theme-toggle").click() }, [icon("moon"), "Ganti tema terang atau gelap"]),
+      tg && tg.close ? h("button", { type: "button", class: "btn soft block", onclick: () => tg.close() }, "Tutup mini app") : null,
+      h("p", { class: "muted", text: "Data Anda hanya dipakai untuk memproses pesanan. Untuk menghapus data, kirim /hapusdata di chat bot." }));
+
+    view.replaceChildren(header, stats, details, actions);
   }
 
   // ---- Poin ----
@@ -437,7 +524,7 @@
 
   // ---- Navigasi ----
   const HEADINGS = {
-    catalog: "Katalog produk", cart: "Keranjang", orders: "Pesanan saya", service: "Pesan jasa", points: "Poin komunitas",
+    catalog: "Katalog produk", cart: "Keranjang", orders: "Pesanan saya", service: "Pesan jasa", points: "Poin komunitas", profile: "Profil saya",
   };
 
   function setTab(tab) {
@@ -453,6 +540,7 @@
     else if (tab === "orders") renderOrders();
     else if (tab === "service") renderService();
     else if (tab === "points") renderPoints();
+    else if (tab === "profile") renderProfile();
     view.focus({ preventScroll: true });
     window.scrollTo({ top: 0 });
   }
@@ -460,7 +548,9 @@
   async function loadMe() {
     const me = await api("/me");
     state.me = me;
-    $("subtitle").textContent = me.name ? `Halo, ${me.name}. Belanja, bayar, langsung terkirim.` : "Belanja, bayar, langsung terkirim.";
+    const tagline = me.tagline || "Belanja produk digital, bayar, langsung terkirim.";
+    $("subtitle").textContent = me.name ? `Halo, ${me.name}. ${tagline}` : tagline;
+    if (me.store_name) { $("brand-name").textContent = me.store_name; document.title = `${me.store_name} Store`; }
     const chip = $("points");
     chip.hidden = me.points == null;
     if (me.points != null) $("points-text").textContent = `${me.points} poin`;

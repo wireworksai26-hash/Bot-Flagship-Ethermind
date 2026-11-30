@@ -317,3 +317,22 @@ button:focus-visible, input:focus-visible, select:focus-visible, dialog:focus-vi
 .field input:focus-visible, .field select:focus-visible, .field textarea:focus-visible { outline: 2px solid var(--hero-a); outline-offset: 1px; }
 .form-error { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--bad-bg); color: var(--bad-fg); font-size: 13px; font-weight: 600; }
 .section-title { font-size: 15px; margin: 8px 4px 0; }
+
+/* ---- Filter katalog dan profil ---- */
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chips button {
+  flex: none; min-height: 36px; padding: 6px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--muted);
+}
+.chips button[aria-pressed="true"] { background: var(--charcoal); color: var(--on-charcoal); border-color: var(--charcoal); }
+.profile { display: flex; align-items: center; gap: 16px; }
+.profile h2 { font-size: 18px; margin: 0; }
+.profile .grow { min-width: 0; display: grid; gap: 4px; }
+.badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.avatar.big { width: 72px; height: 72px; border-radius: 50%; font-size: 28px; flex: none; }
+.avatar-img { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; flex: none; background: var(--inset); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.stat { display: grid; gap: 2px; padding: 12px; border-radius: var(--radius-inset); background: var(--inset); text-align: center; }
+.stat strong { font-size: 18px; }
+@media (max-width: 380px) { .tab { font-size: 10px; padding: 4px 2px; } }
