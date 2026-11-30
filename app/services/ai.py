@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.clock import utcnow
 from app.config import Settings
 from app.errors import ConflictError, Forbidden, NotFoundError, ValidationFailed
-from app.models import KnowledgeChunk, KnowledgeDoc, Product, Ticket, User
+from app.models import KnowledgeChunk, KnowledgeDoc, Ticket, User
+from app.services.ai_tools import facts_block, is_product_question, list_products
 from app.services.persona import (  # noqa: F401  (SENTINEL dan UNKNOWN diekspor ulang untuk pemanggil lama)
     SENTINEL,
     UNKNOWN,
@@ -115,9 +116,10 @@ class Hit:
 
 # Pertanyaan umum "apa saja yang dijual": dijawab dengan daftar produk, bukan dicocokkan ke satu produk.
 _LIST_INTENT = re.compile(
-    r"\b(apa\s+(saja|aja)|ada\s+apa|jual\s+apa|dijual|jualan\s+apa|daftar(nya)?|katalog(nya)?|list(nya)?|pricelist|price\s*list|"
-    r"semua\s+(produk|paket|layanan|jasa)|(produk|paket|layanan|jasa|barang)(nya)?\s+(apa|yang\s+(ada|tersedia|dijual))|"
-    r"lihat\s+(produk|katalog|paket)|tersedia\s+apa)\b",
+    r"\b(apa\s+(saja|aja)\s+(produk|paket|layanan|jasa|barang|yang\s+(ada|dijual|tersedia))|ada\s+apa\s+(saja|aja)|"
+    r"jual(an)?\s+apa|(apa|yang)\s+dijual|daftar(nya)?\s+(produk|paket|layanan|jasa|harga|barang)|list(nya)?\s+(produk|paket|harga)|"
+    r"price\s*list|pricelist|katalog(nya)?|semua\s+(produk|paket|layanan|jasa)|"
+    r"(produk|paket|layanan|jasa|barang)(nya)?\s+(apa|yang\s+(ada|tersedia|dijual))|lihat\s+(produk|katalog|paket)|tersedia\s+apa)\b",
     re.IGNORECASE,
 )
 
@@ -127,34 +129,16 @@ def is_catalog_question(question: str) -> bool:
 
 
 async def catalog_listing(s: AsyncSession, limit: int = 12) -> str | None:
-    products = (
-        await s.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.sort_order, Product.id).limit(limit + 1))
-    ).all()
+    products = await list_products(s, limit + 1)
     if not products:
         return None
     lines = ["Produk yang tersedia:"]
     for i, p in enumerate(products[:limit], 1):
-        prices = []
-        if p.price_idr:
-            prices.append(f"Rp{p.price_idr:,}".replace(",", "."))
-        if p.price_stars:
-            prices.append(f"{p.price_stars} Stars")
-        lines.append(f"{i}. {p.name} ({' atau '.join(prices) if prices else 'hubungi admin'})")
+        lines.append(f"{i}. {p.one_line()}")
     if len(products) > limit:
         lines.append("...dan lainnya di menu Katalog.")
     lines.append("Buka menu Katalog atau tombol Mini App untuk memesan. Tanya nama produknya bila ingin detail.")
     return "\n".join(lines)
-
-
-def _product_snippet(p: Product) -> str:
-    prices = []
-    if p.price_idr:
-        prices.append(f"Rp{p.price_idr:,}".replace(",", "."))
-    if p.price_stars:
-        prices.append(f"{p.price_stars} Stars")
-    harga = " atau ".join(prices) if prices else "hubungi admin"
-    desc = (p.description or "").strip().split("\n\n")[0]
-    return f"{p.name}. Harga: {harga}. {desc}".strip()[:700]
 
 
 async def retrieve(s: AsyncSession, question: str, k: int = 3) -> list[Hit]:
@@ -166,10 +150,10 @@ async def retrieve(s: AsyncSession, question: str, k: int = 3) -> list[Hit]:
     hits: list[Hit] = []
     candidates: list[tuple[set[str], str, str]] = [(set(ch.tokens), ch.text, docs.get(ch.doc_id, "")) for ch in rows]
     # Katalog produk aktif ikut dibaca, supaya pertanyaan harga/isi produk terjawab tanpa admin menulis FAQ.
-    for p in (await s.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.sort_order, Product.id).limit(200))).all():
-        text = _product_snippet(p)
+    for p in await list_products(s):
+        text = p.snippet()
         # Cocokkan hanya dengan nama dan deskripsi: kata "harga" di label tidak boleh membuat semua produk ikut cocok.
-        toks = set(tokenize(f"{p.name}. {(p.description or '').strip().split(chr(10) + chr(10))[0]}"))
+        toks = set(tokenize(f"{p.name}. {p.intro}"))
         if toks:
             candidates.append((toks, text, "Katalog produk"))
     for ct, text, title in candidates:
@@ -302,7 +286,7 @@ async def answer_question(
         return AIAnswer(persona.handoff_text, True, ticket.id, hits[0].score if hits else 0.0)
     best = hits[0]
     text = best.text
-    raw = await _llm_answer(llm, persona, hits, q)
+    raw = await _llm_answer(llm, persona, hits, q, await _products_for(s, q))
     if raw == UNKNOWN:
         ticket = await _open_ticket(s, user, q, now)
         return AIAnswer(persona.handoff_text, True, ticket.id, best.score)
@@ -311,11 +295,20 @@ async def answer_question(
     return AIAnswer(text[:MAX_ANSWER], False, None, best.score, best.doc_title)
 
 
-async def _llm_answer(llm: LLM | None, persona: Persona, hits: list[Hit], q: str) -> str | None:
+async def _products_for(s: AsyncSession, question: str) -> str | None:
+    """Data produk terkini hanya dikirim ke model untuk pertanyaan yang menyangkut produk, harga, atau stok."""
+    if not is_product_question(question):
+        return None
+    return facts_block(await list_products(s))
+
+
+async def _llm_answer(llm: LLM | None, persona: Persona, hits: list[Hit], q: str, products: str | None = None) -> str | None:
     """Jawaban model, `UNKNOWN` bila model tidak tahu, atau None bila model gagal atau jawabannya dibuang."""
     if llm is None:
         return None
     context = "\n---\n".join(h.text for h in hits)
+    if products:
+        context = f"{products}\n---\n{context}"
     user_msg = f"<konteks>\n{_neutralize(context)}\n</konteks>\n<pertanyaan>\n{_neutralize(q)}\n</pertanyaan>\n{reminder(persona)}"
     try:
         raw = clean_text(await llm.complete(compile_system_prompt(persona), user_msg, 400), multiline=True)
@@ -348,7 +341,7 @@ async def preview_answer(s: AsyncSession, settings: Settings, persona: Persona, 
     if not hits or hits[0].score < settings.ai_min_score:
         return Preview(persona.handoff_text, "handoff", "Tidak ada jawaban di basis pengetahuan, diteruskan ke admin.", None, hits[0].score if hits else 0.0)
     best = hits[0]
-    raw = await _llm_answer(llm, persona, hits, q)
+    raw = await _llm_answer(llm, persona, hits, q, await _products_for(s, q))
     if raw == UNKNOWN:
         return Preview(persona.handoff_text, "handoff", "Model menilai konteks tidak cukup, diteruskan ke admin.", best.doc_title, best.score)
     if raw:
