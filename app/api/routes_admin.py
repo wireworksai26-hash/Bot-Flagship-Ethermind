@@ -28,6 +28,7 @@ from app.services import service_requests as sr
 from app.services.audit import audit
 from app.services.payment_flow import process_confirmed_payment
 from app.services.admin_ops import approve_and_deliver, fulfill_order, mark_paid_manual, refund_order
+from app.services.paid_claim import claimed_ids
 from app.services.payments import mark_duplicate_charge_refunded
 from app.services.privacy import anonymize_user
 from app.services.users import set_banned
@@ -87,7 +88,7 @@ async def stats(request: Request):
 @router.get("/orders")
 async def list_orders(
     request: Request, status: str | None = None, needs_refund: bool | None = None, limit: Limit = 20, before_id: int | None = None,
-    q: Annotated[str | None, Query(max_length=64)] = None,
+    q: Annotated[str | None, Query(max_length=64)] = None, claimed: bool | None = None,
 ):
     ctx = get_ctx(request)
     stmt = select(Order).order_by(Order.id.desc()).limit(limit + 1)
@@ -105,13 +106,21 @@ async def list_orders(
             raise ValidationFailed("Status tidak dikenal", details={"field": "status"}) from None
     if needs_refund is not None:
         stmt = stmt.where(Order.needs_refund.is_(needs_refund))
+    if claimed:
+        stmt = stmt.where(
+            Order.status == OrderStatus.PENDING.value,
+            Order.public_id.in_(
+                select(AuditLog.entity_id).where(AuditLog.action == "payment.claimed", AuditLog.entity == "order")
+            ),
+        )
     if before_id:
         stmt = stmt.where(Order.id < before_id)
     async with ctx.db.session() as s:
         rows = list((await s.scalars(stmt)).all())
-    page = rows[:limit]
+        page = rows[:limit]
+        claims = await claimed_ids(s, [o.public_id for o in page if o.status == OrderStatus.PENDING.value])
     return {
-        "data": [order_dict(o, admin=True) for o in page],
+        "data": [{**order_dict(o, admin=True), "claimed": o.public_id in claims} for o in page],
         "meta": {"next_cursor": page[-1].id if len(rows) > limit and page else None},
     }
 
@@ -123,7 +132,9 @@ async def get_order(request: Request, public_id: str):
         order = await osvc.get_order(s, public_id)
         payments = (await s.scalars(select(Payment).where(Payment.order_id == order.id).order_by(Payment.id))).all()
         delivery = await s.scalar(select(Delivery).where(Delivery.order_id == order.id))
+        claims = await claimed_ids(s, [order.public_id])
     data = order_dict(order, admin=True)
+    data["claimed"] = order.public_id in claims
     data["payments"] = [
         {"id": p.id, "provider": p.provider, "event_id": p.event_id, "amount": p.amount, "currency": p.currency, "status": p.status}
         for p in payments
@@ -144,6 +155,15 @@ async def approve(request: Request, public_id: str):
 async def mark_paid(request: Request, public_id: str):
     order = await mark_paid_manual(get_ctx(request), public_id)
     return {"data": order_dict(order, admin=True)}
+
+
+@router.post("/orders/{public_id}/cancel")
+async def admin_cancel(request: Request, public_id: str):
+    ctx = get_ctx(request)
+    async with ctx.db.begin() as s:
+        order = await osvc.admin_cancel_order(s, public_id, "admin")
+        data = order_dict(order, admin=True)
+    return {"data": data}
 
 
 @router.post("/orders/{public_id}/refund")
@@ -183,6 +203,32 @@ async def upsert_product(request: Request, body: ProductIn):
         p = await catalog.upsert_product(s, **body.model_dump())
         await audit(s, "admin", "product.upsert", "product", p.sku)
         return {"data": product_dict(p, admin=True)}
+
+
+@router.delete("/products/{sku}")
+async def delete_product(request: Request, sku: str):
+    ctx = get_ctx(request)
+    async with ctx.db.begin() as s:
+        name = await catalog.delete_product(s, sku)
+        await audit(s, "admin", "product.delete", "product", sku, {"name": name})
+    return {"data": {"deleted": sku}}
+
+
+@router.get("/products/{sku}/stock/items")
+async def stock_items(request: Request, sku: str, status: str | None = None):
+    ctx = get_ctx(request)
+    async with ctx.db.session() as s:
+        items = await catalog.list_stock_items(s, sku, status=status)
+    return {"data": items}
+
+
+@router.delete("/products/{sku}/stock/{item_id}")
+async def delete_stock_item(request: Request, sku: str, item_id: int):
+    ctx = get_ctx(request)
+    async with ctx.db.begin() as s:
+        await catalog.delete_stock_item(s, sku, item_id)
+        await audit(s, "admin", "stock.delete", "product", sku, {"item": item_id})
+    return {"data": {"deleted": item_id}}
 
 
 @router.post("/products/{sku}/stock", status_code=201)

@@ -18,7 +18,7 @@ from app.services import orders as osvc
 from app.services import service_requests as sr
 from app.services.charges import get_or_create_charge
 from app.services.checkout import start_checkout
-from app.services.paid_claim import claim_paid
+from app.services.paid_claim import claim_paid, claimed_ids
 from app.states import OrderStatus, ProductKind
 
 log = logging.getLogger("miniapp")
@@ -132,6 +132,8 @@ async def my_order(request: Request, public_id: str, identity: WebAppUser = Depe
     data = order_dict(order)
     if order.status == OrderStatus.PENDING:
         data["payment"] = _charge_dict(await get_or_create_charge(ctx, order))
+        async with ctx.db.session() as s:
+            data["claimed"] = order.public_id in await claimed_ids(s, [order.public_id])
     return {"data": data}
 
 

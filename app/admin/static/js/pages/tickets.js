@@ -1,4 +1,4 @@
-import { del, get, post } from "../api.js";
+import { del, get, post, put } from "../api.js";
 import { badge, fmtDateTime, h, icon, relTime } from "../dom.js";
 import { busy, closeDrawer, confirmAction, drawerHeader, empty, errorMessage, openDrawer, skeletons, toast } from "../ui.js";
 
@@ -9,6 +9,22 @@ export async function render({ view, refreshBell }) {
   let alive = true;
   const ticketHost = h("div", { class: "stack" });
   const kbHost = h("div", { class: "stack" });
+  const statusHost = h("div", { class: "stack" });
+
+  async function loadStatus() {
+    try {
+      const { data: a } = await get("/ai/status");
+      if (!alive) return;
+      const notes = [];
+      if (!a.feature) notes.push(["bad", "Fitur AI mati", "Nyalakan dengan TIER=pro/flagship atau FEATURE_AI=true di variabel server."]);
+      if (a.docs === 0 && a.products === 0) notes.push(["bad", "Tidak ada sumber jawaban", "Basis pengetahuan kosong dan belum ada produk aktif, jadi setiap pertanyaan diteruskan ke admin. Tambahkan dokumen FAQ di kanan."]);
+      else if (a.docs === 0) notes.push(["warn", "Basis pengetahuan kosong", `Asisten hanya menjawab dari ${a.products} produk aktif (nama, harga, deskripsi). Tambahkan FAQ untuk pertanyaan lain: jam operasional, refund, cara bayar.`]);
+      if (a.provider === "extractive") notes.push(["info", "Mode kutipan (tanpa model AI)", "Jawaban berupa kutipan dokumen apa adanya. Untuk jawaban yang lebih natural, set AI_PROVIDER=orchestrated beserta kunci GROQ_API_KEY atau GEMINI_API_KEY."]);
+      else if (!a.llm_ready) notes.push(["bad", "Model AI belum siap", "AI_PROVIDER aktif tetapi kunci API tidak terbaca. Cek variabel server."]);
+      if (!notes.length) notes.push(["ok", "Asisten AI siap", `${a.docs} dokumen, ${a.chunks} potongan, ${a.products} produk aktif. Penyedia: ${a.provider}.`]);
+      statusHost.replaceChildren(...notes.map(([tone, title, text]) => h("div", { class: `inset notice-${tone}`, role: "status" }, h("strong", { text: title }), h("p", { class: "muted", text }))));
+    } catch (_) { /* status opsional */ }
+  }
 
   const seg = h("div", { class: "segment", role: "group", "aria-label": "Filter tiket" },
     ...[["open", "Terbuka"], ["all", "Semua"]].map(([v, l]) => h("button", { type: "button", "aria-pressed": String(state.status === v), onclick: () => { state.status = v; seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(["open", "all"][i] === v))); loadTickets(); } }, l)));
@@ -77,7 +93,8 @@ export async function render({ view, refreshBell }) {
     const save = h("button", { type: "button", class: "btn", onclick: (e) => busy(e.currentTarget, async () => {
       err.hidden = true;
       try {
-        await post("/knowledge", { title: title.value.trim(), content: content.value.trim() });
+        const body = { title: title.value.trim(), content: content.value.trim() };
+        if (id) await put(`/knowledge/${id}`, body); else await post("/knowledge", body);
       } catch (ex) { err.textContent = errorMessage(ex); err.hidden = false; return; }
       toast("Dokumen disimpan");
       closeDrawer();
@@ -85,7 +102,7 @@ export async function render({ view, refreshBell }) {
     }) }, "Simpan dokumen");
     openDrawer([
       drawerHeader(id ? "Ubah dokumen" : "Dokumen baru"),
-      h("div", { class: "field" }, h("label", { for: "kb-title", text: "Judul" }), title, h("p", { class: "help", text: "Judul yang sama memperbarui dokumen yang ada." })),
+      h("div", { class: "field" }, h("label", { for: "kb-title", text: "Judul" }), title, h("p", { class: "help", text: id ? "Mengubah judul tidak membuat dokumen baru." : "Judul yang sama memperbarui dokumen yang ada." })),
       h("div", { class: "field" }, h("label", { for: "kb-content", text: "Isi" }), content, h("p", { class: "help", text: "Minimal 20 karakter." })),
       err, h("div", { class: "row end" }, save),
     ]);
@@ -93,9 +110,10 @@ export async function render({ view, refreshBell }) {
 
   view.replaceChildren(
     h("div", { class: "page-head" }, h("div", { class: "greeting" }, h("h1", { text: "Tiket AI" }), h("p", { class: "muted", text: "Jawab pertanyaan yang tidak bisa dijawab asisten, dan kelola dokumen yang dibacanya." })), seg),
+    statusHost,
     h("div", { class: "grid" }, h("div", { class: "span-7 stack" }, ticketHost), h("div", { class: "span-5 stack" }, kbHost)));
   ticketHost.replaceChildren(...skeletons(2));
   kbHost.replaceChildren(...skeletons(1));
-  await Promise.all([loadTickets(), loadKb()]);
+  await Promise.all([loadTickets(), loadKb(), loadStatus()]);
   return () => { alive = false; closeDrawer(true); };
 }

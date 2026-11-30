@@ -2,7 +2,7 @@ import { get, post } from "../api.js";
 import { badge, buyerName, DELIVERY_STATUS, debounce, fmtDateTime, h, icon, money, ORDER_STATUS, PAYMENT_STATUS, relTime } from "../dom.js";
 import { busy, closeDrawer, confirmAction, drawerHeader, empty, errorMessage, openDrawer, openModal, setDrawer, skeletons, toast } from "../ui.js";
 
-const FILTERS = [["", "Semua"], ["needs_review", "Perlu tinjauan"], ["pending", "Menunggu bayar"], ["paid", "Dibayar"], ["fulfilled", "Selesai"], ["refunded", "Refund"], ["expired", "Kedaluwarsa"], ["cancelled", "Dibatalkan"]];
+const FILTERS = [["", "Semua"], ["claimed", "Menunggu konfirmasi"], ["needs_review", "Perlu tinjauan"], ["pending", "Menunggu bayar"], ["paid", "Dibayar"], ["fulfilled", "Selesai"], ["refunded", "Refund"], ["expired", "Kedaluwarsa"], ["cancelled", "Dibatalkan"]];
 
 export async function render({ view, params, navigate, refreshBell }) {
   const state = { status: "", q: "", refundOnly: false, rows: [], cursor: null, loading: false };
@@ -13,6 +13,32 @@ export async function render({ view, params, navigate, refreshBell }) {
   const chips = h("div", { class: "chips", role: "group", "aria-label": "Filter status" });
   const refundToggle = h("button", { type: "button", class: "btn soft sm", "aria-pressed": "false", onclick: () => { state.refundOnly = !state.refundOnly; refundToggle.setAttribute("aria-pressed", String(state.refundOnly)); refundToggle.className = `btn ${state.refundOnly ? "" : "soft "}sm`.trim(); reload(); } }, "Perlu refund");
   const tableHost = h("div");
+
+  // Konfirmasi pembayaran QRIS manual (admin sudah mengecek mutasi merchant).
+  async function markPaid(o) {
+    const ok = await confirmAction({
+      title: "Pembayaran sudah masuk?",
+      message: `Pastikan mutasi merchant menunjukkan ${money(o.total, o.currency)} untuk pesanan ${o.id}. Pesanan dianggap lunas dan produk dikirim ke pembeli.`,
+      confirmLabel: "Tandai lunas",
+    });
+    if (!ok) return false;
+    await post(`/orders/${encodeURIComponent(o.id)}/mark-paid`);
+    toast(`Pesanan ${o.id} ditandai lunas`);
+    return true;
+  }
+
+  async function cancelOrder(o) {
+    const ok = await confirmAction({
+      title: "Batalkan pesanan ini?",
+      message: `Pesanan ${o.id} dibatalkan dan stoknya dilepas. Pembeli perlu membuat pesanan baru.`,
+      confirmLabel: "Batalkan pesanan",
+      danger: true,
+    });
+    if (!ok) return false;
+    await post(`/orders/${encodeURIComponent(o.id)}/cancel`);
+    toast(`Pesanan ${o.id} dibatalkan`);
+    return true;
+  }
 
   function drawChips() {
     chips.replaceChildren(...FILTERS.map(([value, label]) => h("button", { type: "button", "aria-pressed": String(state.status === value), onclick: () => { state.status = value; drawChips(); reload(); } }, label)));
@@ -25,15 +51,22 @@ export async function render({ view, params, navigate, refreshBell }) {
       h("td", {}, buyerName(o.buyer)),
       h("td", { class: "clip hide-sm", title: items, text: items }),
       h("td", { class: "num nowrap", text: money(o.total, o.currency) }),
-      h("td", {}, badge(ORDER_STATUS, o.status), o.needs_refund && o.status !== "needs_review" ? h("span", { class: "badge bad", text: "Refund" }) : null),
-      h("td", { class: "nowrap muted hide-sm", text: relTime(o.created_at) }));
+      h("td", {}, badge(ORDER_STATUS, o.status),
+        o.claimed ? h("span", { class: "badge warn", text: "Sudah klaim bayar" }) : null,
+        o.needs_refund && o.status !== "needs_review" ? h("span", { class: "badge bad", text: "Refund" }) : null),
+      h("td", { class: "nowrap muted hide-sm", text: relTime(o.created_at) }),
+      h("td", {}, o.status === "pending"
+        ? h("button", { type: "button", class: "btn sm", "aria-label": `ACC pembayaran ${o.id}`, onclick: (e) => busy(e.currentTarget, async () => {
+          if (await markPaid(o)) { await reload(); refreshBell(); }
+        }) }, "ACC")
+        : null));
   }
 
   function paint() {
     if (!state.rows.length) return tableHost.replaceChildren(empty("receipt", "Tidak ada pesanan", state.q || state.status ? "Coba ubah filter atau kata kunci." : "Pesanan akan tampil di sini."));
     tableHost.replaceChildren(h("div", { class: "card table-card" },
       h("div", { class: "table-wrap" }, h("table", { class: "t" },
-        h("thead", {}, h("tr", {}, h("th", { text: "Kode" }), h("th", { text: "Pembeli" }), h("th", { class: "hide-sm", text: "Item" }), h("th", { class: "num", text: "Total" }), h("th", { text: "Status" }), h("th", { class: "hide-sm", text: "Dibuat" }))),
+        h("thead", {}, h("tr", {}, h("th", { text: "Kode" }), h("th", { text: "Pembeli" }), h("th", { class: "hide-sm", text: "Item" }), h("th", { class: "num", text: "Total" }), h("th", { text: "Status" }), h("th", { class: "hide-sm", text: "Dibuat" }), h("th", { text: "Aksi" }))),
         h("tbody", {}, ...state.rows.map(row)))),
       h("div", { class: "table-foot" }, h("span", { class: "muted", text: `${state.rows.length} pesanan ditampilkan` }),
         state.cursor ? h("button", { type: "button", class: "btn soft sm", onclick: (e) => busy(e.currentTarget, () => load(false)) }, "Muat lebih banyak") : null)));
@@ -43,7 +76,7 @@ export async function render({ view, params, navigate, refreshBell }) {
     if (state.loading) return;
     state.loading = true;
     try {
-      const res = await get("/orders", { limit: 25, status: state.status, q: state.q, needs_refund: state.refundOnly ? "true" : "", before_id: reset ? "" : state.cursor });
+      const res = await get("/orders", { limit: 25, status: state.status === "claimed" ? "" : state.status, claimed: state.status === "claimed" ? "true" : "", q: state.q, needs_refund: state.refundOnly ? "true" : "", before_id: reset ? "" : state.cursor });
       if (!alive) return;
       state.rows = reset ? res.data : state.rows.concat(res.data);
       state.cursor = res.meta.next_cursor;
@@ -119,24 +152,26 @@ export async function render({ view, params, navigate, refreshBell }) {
       await refresh();
     }) }, "Tandai selesai");
 
-    const markPaid = h("button", { type: "button", class: "btn", onclick: (e) => busy(e.currentTarget, async () => {
-      const ok = await confirmAction({ title: "Pembayaran sudah masuk?", message: `Pastikan mutasi merchant menunjukkan ${money(o.total, o.currency)} untuk pesanan ${o.id}. Pesanan dianggap lunas dan produk dikirim.`, confirmLabel: "Tandai lunas" });
-      if (!ok) return;
-      await post(`/orders/${encodeURIComponent(o.id)}/mark-paid`);
-      toast("Pesanan ditandai lunas");
-      await refresh();
-    }) }, [icon("check"), "Tandai lunas (QRIS)"]);
+    const markPaidBtn = h("button", { type: "button", class: "btn", onclick: (e) => busy(e.currentTarget, async () => {
+      if (await markPaid(o)) await refresh();
+    }) }, [icon("check"), "ACC: tandai lunas"]);
+    const cancelBtn = h("button", { type: "button", class: "btn danger", onclick: (e) => busy(e.currentTarget, async () => {
+      if (await cancelOrder(o)) await refresh();
+    }) }, "Batalkan pesanan");
 
     const hasManual = o.lines.some((l) => l.kind === "manual");
     const actions = h("div", { class: "actions" },
       o.status === "needs_review" ? approve : null,
-      o.status === "pending" ? markPaid : null,
+      o.status === "pending" ? markPaidBtn : null,
+      o.status === "pending" ? cancelBtn : null,
       ["paid", "fulfilled", "needs_review"].includes(o.status) ? refund : null,
       o.status === "paid" && o.delivery && o.delivery.status === "sent" && hasManual ? fulfill : null);
 
     setDrawer([
       drawerHeader(`Pesanan ${o.id}`, fmtDateTime(o.created_at), badge(ORDER_STATUS, o.status)),
       alertBox,
+      o.claimed && o.status === "pending" ? h("div", { class: "inset" }, h("strong", { text: "Pembeli mengaku sudah bayar" }),
+        h("p", { class: "muted", text: "Cek mutasi merchant. Bila uang sudah masuk, tekan ACC agar produk dikirim." })) : null,
       actions.children.length ? actions : null,
       h("dl", { class: "kv" },
         h("dt", { text: "Pembeli" }), h("dd", { text: `${buyerName(o.buyer)}${o.buyer.username ? ` (@${o.buyer.username})` : ""}` }),

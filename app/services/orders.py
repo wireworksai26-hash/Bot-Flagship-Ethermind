@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import utcnow
 from app.config import Settings
-from app.errors import ConflictError, Forbidden, NotFoundError, OutOfStock, ValidationFailed
+from app.errors import ConflictError, Forbidden, InvalidTransition, NotFoundError, OutOfStock, ValidationFailed
 from app.models import Order, OrderLine, Product, StockItem, User
 from app.services.audit import audit
 from app.states import CURRENCIES, OrderStatus, ProductKind, StockStatus, ensure_transition
@@ -229,3 +229,14 @@ async def expire_orders(s: AsyncSession, *, now: datetime | None = None, batch: 
     if count:
         await audit(s, "system", "order.expire", "order", "batch", {"count": count})
     return count
+
+
+async def admin_cancel_order(s: AsyncSession, public_id: str, actor: str) -> Order:
+    """Admin membatalkan pesanan yang masih menunggu pembayaran dan melepas stoknya."""
+    order = await get_order(s, public_id, lock=True)
+    if order.status != OrderStatus.PENDING:
+        raise InvalidTransition("Hanya pesanan yang menunggu pembayaran yang bisa dibatalkan admin")
+    order.status = ensure_transition(order.status, OrderStatus.CANCELLED)
+    await release_stock(s, order.id)
+    await audit(s, actor, "order.admin_cancel", "order", order.public_id)
+    return order

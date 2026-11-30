@@ -67,7 +67,7 @@
     has: (id) => store.get(`claimed:${id}`) === "1",
     mark: (id) => store.set(`claimed:${id}`, "1"),
   };
-  const waitingVerify = (o) => o.status === "pending" && claimed.has(o.id);
+  const waitingVerify = (o) => o.status === "pending" && (o.claimed === true || claimed.has(o.id));
   const orderBadge = (o) => (waitingVerify(o) ? h("span", { class: "badge warn", text: "Menunggu verifikasi admin" }) : badge(o.status));
 
   // ---- Tema: ikut Telegram, bisa diganti, tersimpan bila penyimpanan lokal tersedia ----

@@ -8,7 +8,10 @@ from typing import Any
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from app.context import AppContext
-from app.models import Order
+from sqlalchemy import select
+
+from app.models import AuditLog, Order
+from app.services.audit import audit
 from app.util import format_money
 
 log = logging.getLogger("paid_claim")
@@ -61,4 +64,21 @@ async def claim_paid(
     if sent == 0:
         _notified.pop(order.public_id, None)
         return "failed"
+    try:
+        async with ctx.db.begin() as s:
+            await audit(s, f"buyer:{tg_id}", "payment.claimed", "order", order.public_id)
+    except Exception:
+        log.warning("Gagal mencatat klaim bayar untuk %s", order.public_id, exc_info=True)
     return "sent"
+
+
+async def claimed_ids(s, public_ids: list[str]) -> set[str]:
+    """Kode pesanan (dari daftar yang diberikan) yang pembelinya pernah menekan 'Saya sudah bayar'."""
+    if not public_ids:
+        return set()
+    rows = await s.scalars(
+        select(AuditLog.entity_id).where(
+            AuditLog.action == "payment.claimed", AuditLog.entity == "order", AuditLog.entity_id.in_(public_ids)
+        )
+    )
+    return set(rows.all())

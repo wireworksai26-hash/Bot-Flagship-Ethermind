@@ -1,6 +1,6 @@
-import { get, post } from "../api.js";
+import { del, get, post } from "../api.js";
 import { badge, h, icon, idr, KIND_LABEL } from "../dom.js";
-import { busy, closeDrawer, drawerHeader, empty, errorMessage, openDrawer, setDrawer, skeletons, toast } from "../ui.js";
+import { busy, closeDrawer, confirmAction, drawerHeader, empty, errorMessage, openDrawer, setDrawer, skeletons, toast } from "../ui.js";
 
 const ACTIVE = { on: ["Aktif", "ok"], off: ["Nonaktif", ""] };
 const PAYLOAD_LABEL = { link: ["Tautan unduhan atau akses", "https://..."], file: ["Telegram file_id", "BQACAgIAAxkBA..."], manual: null, key: null };
@@ -39,7 +39,22 @@ export async function render({ view, params, navigate }) {
             await post("/products", { ...payload(p), is_active: !p.is_active });
             toast(p.is_active ? "Produk dinonaktifkan" : "Produk diaktifkan");
             await load();
-          }) }, p.is_active ? "Nonaktifkan" : "Aktifkan"))))))))));
+          }) }, p.is_active ? "Nonaktifkan" : "Aktifkan"),
+          h("button", { type: "button", class: "btn danger sm", "aria-label": `Hapus ${p.name}`, onclick: (e) => busy(e.currentTarget, () => removeProduct(p)) }, "Hapus"))))))))));
+  }
+
+  async function removeProduct(p) {
+    const ok = await confirmAction({
+      title: `Hapus produk ${p.name}?`,
+      message: "Produk dan semua stok kuncinya dihapus permanen. Produk yang sudah pernah dipesan tidak bisa dihapus; nonaktifkan saja.",
+      confirmLabel: "Hapus produk",
+      danger: true,
+    });
+    if (!ok) return;
+    await del(`/products/${encodeURIComponent(p.sku)}`);
+    toast("Produk dihapus");
+    closeDrawer(true);
+    await load();
   }
 
   async function load() {
@@ -116,6 +131,7 @@ export async function render({ view, params, navigate }) {
         h("label", { class: "check full", for: "p-active" }, f.active, h("span", { text: "Produk aktif dan tampil di katalog" }))),
       err, h("div", { class: "row end" }, save),
     ];
+    if (existing) nodes.push(h("div", { class: "row end" }, h("button", { type: "button", class: "btn danger", onclick: (e) => busy(e.currentTarget, () => removeProduct(existing)) }, "Hapus produk")));
     if (existing && existing.kind === "key") nodes.push(h("hr", { class: "divider" }), h("div", { id: "stock-host", class: "stack" }, ...skeletons(1)));
     openDrawer(nodes, { onClose: () => navigate("products", "", true) });
     if (existing && existing.kind === "key") await paintStock(existing.sku);
@@ -138,11 +154,28 @@ export async function render({ view, params, navigate }) {
       await load();
       await paintStock(sku);
     }) }, [icon("plus"), "Tambahkan stok"]);
+    let items = [];
+    try { items = (await get(`/products/${encodeURIComponent(sku)}/stock/items`)).data; } catch (_) { /* daftar item opsional */ }
+    const STOCK = { available: ["Tersedia", "ok"], reserved: ["Dipesan", "warn"], sold: ["Terjual", ""] };
+    const itemList = items.length
+      ? h("ul", { class: "list" }, ...items.slice(0, 50).map((it) => h("li", {},
+        h("div", { class: "grow" }, h("code", { text: it.preview })),
+        badge(STOCK, it.status),
+        it.status === "available"
+          ? h("button", { type: "button", class: "btn soft sm", "aria-label": `Hapus kunci ${it.preview}`, onclick: (e) => busy(e.currentTarget, async () => {
+            await del(`/products/${encodeURIComponent(sku)}/stock/${it.id}`);
+            toast("Kunci dihapus");
+            await load();
+            await paintStock(sku);
+          }) }, "Hapus")
+          : null)))
+      : h("p", { class: "muted", text: "Belum ada kunci." });
     hostEl.replaceChildren(
       h("h3", { text: "Stok kunci" }),
       h("div", { class: "kpis three" }, ...[["Tersedia", s.available], ["Dipesan", s.reserved], ["Terjual", s.sold]].map(([l, v]) => h("div", { class: "kpi" }, h("span", { class: "label", text: l }), h("span", { class: "value", text: String(v) })))),
       h("div", { class: "field" }, h("label", { for: "stock-lines", text: "Tambah kunci baru" }), area, h("p", { class: "help", text: "Maksimal 1000 baris. Duplikat dilewati otomatis." })),
-      h("div", { class: "row end" }, add), result);
+      h("div", { class: "row end" }, add), result,
+      h("h3", { text: "Daftar kunci" }), h("p", { class: "muted", text: "Kunci disamarkan. Hanya kunci berstatus tersedia yang bisa dihapus." }), itemList);
   }
 
   view.replaceChildren(

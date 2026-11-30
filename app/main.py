@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import os
 import re
 import uuid
 from contextlib import asynccontextmanager
@@ -172,7 +173,7 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
                 await s.execute(select(1))
         except Exception:
             return JSONResponse({"status": "degraded", "db": False}, status_code=503)
-        return {"status": "ok", "version": __version__, "features": ctx.features.enabled()}
+        return {"status": "ok", "version": __version__, "build": (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "")[:7] or "lokal", "features": ctx.features.enabled()}
 
     @app.get("/covers/{sku}.svg", tags=["public"], include_in_schema=False)
     async def cover(sku: str):

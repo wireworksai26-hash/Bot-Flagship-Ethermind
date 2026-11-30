@@ -211,3 +211,21 @@ Yang bisa diubah klien tanpa menyentuh kode:
 - Metode bayar: `PAYMENT_PROVIDERS`.
 
 Belum diuji: tampilan mini app dan halaman Paket & File di peramban/Telegram sungguhan (yang teruji: sintaks, endpoint, dan tes otomatis); pengiriman file ke Telegram sungguhan.
+
+## Dasbor admin: ringkasan CRUD
+
+| Data | Lihat | Tambah | Ubah | Hapus / batalkan |
+|---|---|---|---|---|
+| Pesanan | daftar, filter (termasuk **Menunggu konfirmasi**), detail | dibuat pembeli | **ACC** (tandai lunas), setujui tinjauan, refund, tandai selesai | **Batalkan** pesanan yang menunggu bayar (stok dilepas) |
+| Produk | daftar, detail | form produk | form produk, aktif/nonaktif | **Hapus** (ditolak bila sudah pernah dipesan: nonaktifkan) |
+| Stok kunci | ringkasan + daftar kunci (disamarkan) | tambah massal | n/a | hapus per kunci (hanya yang tersedia) |
+| Basis pengetahuan AI | daftar, isi | dokumen baru | **ubah judul dan isi** | hapus |
+| Persona AI | ya | n/a | simpan, reset, uji | n/a |
+| Pembeli | daftar, cari | otomatis | blokir/buka | anonimkan (hapus data pribadi) |
+| Jasa dan tiket | daftar, detail | dari pembeli | ubah status, jawab tiket | n/a |
+| Paket dan file (superadmin) | ya | tautan, file via bot | saklar otomatis | hapus |
+| Audit | ya | otomatis | tidak bisa diubah | n/a |
+
+**ACC pembayaran QRIS manual:** pembeli menekan "Saya sudah bayar" lalu pesanan muncul di lonceng dan filter **Menunggu konfirmasi**. Admin cek mutasi merchant, lalu tekan **ACC** (di baris daftar pesanan, atau di panel detail), `/bayar KODE` di bot, atau tombol **Konfirmasi lunas** di notifikasi bot. Klaim pembeli disimpan di audit log (`payment.claimed`) sehingga bertahan walau server restart dan terlihat di perangkat lain.
+
+`/health` dan halaman Ringkasan menampilkan **build** (7 huruf pertama commit dari `RAILWAY_GIT_COMMIT_SHA`) untuk memastikan versi yang berjalan di server adalah yang terbaru.

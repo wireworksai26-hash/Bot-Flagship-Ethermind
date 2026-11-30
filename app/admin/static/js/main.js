@@ -22,7 +22,7 @@ const baseTitle = "Ethermind Admin";
 // ---- Lonceng "perlu tindakan" ----
 let lastCount = null;
 let bellItems = [];
-const BELL_KIND = { order_review: ["alert", "bad"], order_refund: ["alert", "warn"], delivery: ["truck", "bad"], ticket: ["chat", "info"], service: ["briefcase", "info"] };
+const BELL_KIND = { order_claim: ["alert", "warn"], order_review: ["alert", "bad"], order_refund: ["alert", "warn"], delivery: ["truck", "bad"], ticket: ["chat", "info"], service: ["briefcase", "info"] };
 
 function setBell(count, items) {
   if (Array.isArray(items)) bellItems = items;

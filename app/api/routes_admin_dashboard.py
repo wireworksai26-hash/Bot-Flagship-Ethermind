@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from datetime import datetime, time, timedelta, timezone
 from typing import Annotated
@@ -14,6 +15,7 @@ from app.api.serializers import iso, service_dict
 from app.clock import utcnow
 from app.errors import NotFoundError
 from app.models import (
+    AuditLog,
     Delivery,
     KnowledgeChunk,
     KnowledgeDoc,
@@ -28,7 +30,9 @@ from app.models import (
     User,
 )
 from app.services import catalog
-from app.services.ai import preview_answer
+from app.api.schemas import KnowledgeIn
+from app.services.ai import preview_answer, update_document
+from app.services.paid_claim import claimed_ids
 from app.services.audit import audit
 from app.services.persona import PRESETS, Persona, compile_system_prompt, default_persona, load_persona, persona_updated_at, save_persona
 from app.services.service_requests import get_service_request
@@ -100,11 +104,30 @@ async def overview(request: Request, days: Annotated[int, Query(ge=7, le=90)] = 
             ) or 0,
             "open_tickets": await s.scalar(select(func.count(Ticket.id)).where(Ticket.status == "open")) or 0,
             "new_service_requests": await s.scalar(select(func.count(ServiceRequest.id)).where(ServiceRequest.status == "new")) or 0,
+            "claimed_pending": await s.scalar(
+                select(func.count(Order.id)).where(
+                    Order.status == OrderStatus.PENDING,
+                    Order.public_id.in_(select(AuditLog.entity_id).where(AuditLog.action == "payment.claimed", AuditLog.entity == "order")),
+                )
+            ) or 0,
             "pending_orders": await s.scalar(select(func.count(Order.id)).where(Order.status == OrderStatus.PENDING, Order.expires_at > now)) or 0,
             "users": await s.scalar(select(func.count(User.id)).where(User.tg_id > 0)) or 0,
         }
 
         items: list[dict] = []
+        claimed_orders = (
+            await s.scalars(
+                select(Order).where(
+                    Order.status == OrderStatus.PENDING,
+                    Order.public_id.in_(select(AuditLog.entity_id).where(AuditLog.action == "payment.claimed", AuditLog.entity == "order")),
+                ).order_by(Order.id.desc()).limit(8)
+            )
+        ).all()
+        for o in claimed_orders:
+            items.append({"kind": "order_claim", "page": "orders", "ref": o.public_id,
+                          "title": f"Pesanan {o.public_id} menunggu konfirmasi bayar",
+                          "detail": f"Pembeli mengaku sudah bayar Rp{o.total:,}".replace(",", ".") if o.currency == "IDR" else "Pembeli mengaku sudah bayar",
+                          "at": iso(o.created_at)})
         review = (
             await s.scalars(select(Order).where(Order.status == OrderStatus.NEEDS_REVIEW).order_by(Order.id.desc()).limit(5))
         ).all()
@@ -167,6 +190,7 @@ async def overview(request: Request, days: Annotated[int, Query(ge=7, le=90)] = 
     return {
         "data": {
             "generated_at": iso(now),
+            "build": (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "")[:7] or "lokal",
             "timezone": ctx.settings.timezone,
             "features": ctx.features.enabled(),
             "revenue": {k: {"idr": v.get("IDR", 0), "xtr": v.get("XTR", 0)} for k, v in periods.items()},
@@ -174,9 +198,9 @@ async def overview(request: Request, days: Annotated[int, Query(ge=7, le=90)] = 
             "paid_30d": paid_30,
             "conversion_30d": round(paid_30 / created_30, 4) if created_30 else None,
             "counts": counts,
-            "attention_total": counts["needs_review"] + counts["needs_refund"] + counts["deliveries_stuck"] + counts["open_tickets"] + counts["new_service_requests"],
+            "attention_total": counts["claimed_pending"] + counts["needs_review"] + counts["needs_refund"] + counts["deliveries_stuck"] + counts["open_tickets"] + counts["new_service_requests"],
             "series": series,
-            "attention": items[:12],
+            "attention": items[:14],
             "top_products": [{"sku": sku, "name": name, "currency": cur, "qty": int(q), "revenue": int(rev)} for sku, name, cur, q, rev in top],
             "low_stock": [{"sku": sku, "name": name, "available": int(n)} for sku, name, n in low],
         }
@@ -246,6 +270,28 @@ async def stock_detail(request: Request, sku: str):
                      "reserved": int(rows.get("reserved", 0)), "sold": int(rows.get("sold", 0))}}
 
 
+@router.get("/ai/status")
+async def ai_status(request: Request):
+    """Diagnosis cepat kenapa asisten AI tidak menjawab: sumber pengetahuan kosong, atau model belum dikonfigurasi."""
+    ctx = get_ctx(request)
+    st = ctx.settings
+    async with ctx.db.session() as s:
+        docs = await s.scalar(select(func.count(KnowledgeDoc.id))) or 0
+        chunks = await s.scalar(select(func.count(KnowledgeChunk.id))) or 0
+        products = await s.scalar(select(func.count(Product.id)).where(Product.is_active.is_(True))) or 0
+    keys = {
+        "anthropic": bool(st.anthropic_api_key.get_secret_value()),
+        "nim": bool(st.nim_api_key.get_secret_value()),
+        "gemini": bool(st.gemini_api_key.get_secret_value()),
+        "groq": bool(st.groq_api_key.get_secret_value()),
+    }
+    return {"data": {
+        "feature": bool(ctx.features.ai), "provider": st.ai_provider, "chain": st.ai_chain_names if st.ai_provider == "orchestrated" else None,
+        "llm_ready": ctx.llm is not None, "keys": keys, "docs": int(docs), "chunks": int(chunks), "products": int(products),
+        "min_score": st.ai_min_score,
+    }}
+
+
 @router.get("/knowledge")
 async def list_knowledge(request: Request):
     ctx = get_ctx(request)
@@ -269,6 +315,15 @@ async def get_knowledge(request: Request, doc_id: int):
         if doc is None:
             raise NotFoundError("Dokumen tidak ditemukan")
     return {"data": {"id": doc.id, "title": doc.title, "content": doc.content}}
+
+
+@router.put("/knowledge/{doc_id}")
+async def update_knowledge(request: Request, doc_id: int, body: KnowledgeIn):
+    ctx = get_ctx(request)
+    async with ctx.db.begin() as s:
+        doc = await update_document(s, doc_id, body.title, body.content)
+        await audit(s, "admin", "kb.update", "knowledge", doc.title)
+        return {"data": {"id": doc.id, "title": doc.title}}
 
 
 @router.delete("/knowledge/{doc_id}")

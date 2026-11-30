@@ -12,8 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clock import utcnow
 from app.config import Settings
-from app.errors import ConflictError, Forbidden, ValidationFailed
-from app.models import KnowledgeChunk, KnowledgeDoc, Ticket, User
+from app.errors import ConflictError, Forbidden, NotFoundError, ValidationFailed
+from app.models import KnowledgeChunk, KnowledgeDoc, Product, Ticket, User
 from app.services.persona import (  # noqa: F401  (SENTINEL dan UNKNOWN diekspor ulang untuk pemanggil lama)
     SENTINEL,
     UNKNOWN,
@@ -113,6 +113,50 @@ class Hit:
     doc_title: str
 
 
+# Pertanyaan umum "apa saja yang dijual": dijawab dengan daftar produk, bukan dicocokkan ke satu produk.
+_LIST_INTENT = re.compile(
+    r"\b(apa\s+(saja|aja)|ada\s+apa|jual\s+apa|dijual|jualan\s+apa|daftar(nya)?|katalog(nya)?|list(nya)?|pricelist|price\s*list|"
+    r"semua\s+(produk|paket|layanan|jasa)|(produk|paket|layanan|jasa|barang)(nya)?\s+(apa|yang\s+(ada|tersedia|dijual))|"
+    r"lihat\s+(produk|katalog|paket)|tersedia\s+apa)\b",
+    re.IGNORECASE,
+)
+
+
+def is_catalog_question(question: str) -> bool:
+    return bool(_LIST_INTENT.search(question))
+
+
+async def catalog_listing(s: AsyncSession, limit: int = 12) -> str | None:
+    products = (
+        await s.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.sort_order, Product.id).limit(limit + 1))
+    ).all()
+    if not products:
+        return None
+    lines = ["Produk yang tersedia:"]
+    for i, p in enumerate(products[:limit], 1):
+        prices = []
+        if p.price_idr:
+            prices.append(f"Rp{p.price_idr:,}".replace(",", "."))
+        if p.price_stars:
+            prices.append(f"{p.price_stars} Stars")
+        lines.append(f"{i}. {p.name} ({' atau '.join(prices) if prices else 'hubungi admin'})")
+    if len(products) > limit:
+        lines.append("...dan lainnya di menu Katalog.")
+    lines.append("Buka menu Katalog atau tombol Mini App untuk memesan. Tanya nama produknya bila ingin detail.")
+    return "\n".join(lines)
+
+
+def _product_snippet(p: Product) -> str:
+    prices = []
+    if p.price_idr:
+        prices.append(f"Rp{p.price_idr:,}".replace(",", "."))
+    if p.price_stars:
+        prices.append(f"{p.price_stars} Stars")
+    harga = " atau ".join(prices) if prices else "hubungi admin"
+    desc = (p.description or "").strip().split("\n\n")[0]
+    return f"{p.name}. Harga: {harga}. {desc}".strip()[:700]
+
+
 async def retrieve(s: AsyncSession, question: str, k: int = 3) -> list[Hit]:
     q = set(tokenize(question))
     if not q:
@@ -120,12 +164,19 @@ async def retrieve(s: AsyncSession, question: str, k: int = 3) -> list[Hit]:
     rows = (await s.scalars(select(KnowledgeChunk))).all()
     docs = {d.id: d.title for d in (await s.scalars(select(KnowledgeDoc))).all()}
     hits: list[Hit] = []
-    for ch in rows:
-        ct = set(ch.tokens)
+    candidates: list[tuple[set[str], str, str]] = [(set(ch.tokens), ch.text, docs.get(ch.doc_id, "")) for ch in rows]
+    # Katalog produk aktif ikut dibaca, supaya pertanyaan harga/isi produk terjawab tanpa admin menulis FAQ.
+    for p in (await s.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.sort_order, Product.id).limit(200))).all():
+        text = _product_snippet(p)
+        # Cocokkan hanya dengan nama dan deskripsi: kata "harga" di label tidak boleh membuat semua produk ikut cocok.
+        toks = set(tokenize(f"{p.name}. {(p.description or '').strip().split(chr(10) + chr(10))[0]}"))
+        if toks:
+            candidates.append((toks, text, "Katalog produk"))
+    for ct, text, title in candidates:
         inter = len(q & ct)
         if inter:
             score = inter / math.sqrt(len(q) * len(ct))
-            hits.append(Hit(score=score, text=ch.text, doc_title=docs.get(ch.doc_id, "")))
+            hits.append(Hit(score=score, text=text, doc_title=title))
     hits.sort(key=lambda h: h.score, reverse=True)
     return hits[:k]
 
@@ -241,6 +292,10 @@ async def answer_question(
     if should_escalate(persona, q):  # pemicu eskalasi: langsung ke manusia, tanpa memanggil model
         ticket = await _open_ticket(s, user, q, now)
         return AIAnswer(persona.handoff_text, True, ticket.id, 0.0)
+    if is_catalog_question(q):
+        listing = await catalog_listing(s)
+        if listing:
+            return AIAnswer(listing, False, None, 1.0, "Katalog produk")
     hits = await retrieve(s, q)
     if not hits or hits[0].score < settings.ai_min_score:
         ticket = await _open_ticket(s, user, q, now)
@@ -317,3 +372,28 @@ async def answer_ticket(s: AsyncSession, ticket_id: int, answer: str) -> Ticket:
     ticket.status = "answered"
     ticket.answered_at = utcnow()
     return ticket
+
+
+async def update_document(s: AsyncSession, doc_id: int, title: str, content: str) -> KnowledgeDoc:
+    """Ubah judul dan isi dokumen yang ada (berbeda dari ingest_document yang mencocokkan judul)."""
+    title = clean_text(title)
+    content = clean_text(content, multiline=True)
+    if not 3 <= len(title) <= 160:
+        raise ValidationFailed("Judul dokumen 3-160 karakter", details={"field": "title"})
+    if not 20 <= len(content) <= 50_000:
+        raise ValidationFailed("Isi dokumen 20-50.000 karakter", details={"field": "content"})
+    doc = await s.get(KnowledgeDoc, doc_id)
+    if doc is None:
+        raise NotFoundError("Dokumen tidak ditemukan")
+    clash = await s.scalar(select(KnowledgeDoc.id).where(KnowledgeDoc.title == title, KnowledgeDoc.id != doc_id))
+    if clash is not None:
+        raise ConflictError("Sudah ada dokumen lain dengan judul itu")
+    await s.execute(delete(KnowledgeChunk).where(KnowledgeChunk.doc_id == doc.id))
+    doc.title = title
+    doc.content = content
+    for piece in chunk_text(content):
+        toks = tokenize(piece)
+        if toks:
+            s.add(KnowledgeChunk(doc_id=doc.id, text=piece, tokens=sorted(set(toks))))
+    await s.flush()
+    return doc

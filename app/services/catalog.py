@@ -3,11 +3,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.errors import NotFoundError, ValidationFailed
-from app.models import Product, StockItem
+from app.errors import ConflictError, NotFoundError, ValidationFailed
+from app.models import OrderLine, Product, StockItem
 from app.states import ProductKind, StockStatus
 from app.util import clean_text, is_strict_int
 
@@ -134,3 +134,40 @@ async def add_stock(s: AsyncSession, sku: str, secrets: list[str]) -> StockAddRe
         added += 1
     await s.flush()
     return StockAddResult(added=added, duplicates=duplicates, rejected=rejected)
+
+
+async def delete_product(s: AsyncSession, sku: str) -> str:
+    """Hapus produk beserta stoknya. Ditolak bila sudah pernah dipesan (riwayat pesanan harus utuh): nonaktifkan saja."""
+    product = await get_product_by_sku(s, sku)
+    used = await s.scalar(select(func.count(OrderLine.id)).where(OrderLine.product_id == product.id))
+    if used:
+        raise ConflictError(
+            f"Produk sudah punya {used} baris pesanan sehingga tidak bisa dihapus. Nonaktifkan agar tidak tampil di katalog.",
+            code="product_in_use",
+        )
+    await s.execute(delete(StockItem).where(StockItem.product_id == product.id))
+    await s.delete(product)
+    return product.name
+
+
+def _mask(secret: str) -> str:
+    return secret if len(secret) <= 8 else f"{secret[:4]}...{secret[-3:]}"
+
+
+async def list_stock_items(s: AsyncSession, sku: str, *, status: str | None = None, limit: int = 200) -> list[dict]:
+    product = await get_product_by_sku(s, sku)
+    q = select(StockItem).where(StockItem.product_id == product.id).order_by(StockItem.id.desc()).limit(limit)
+    if status:
+        q = q.where(StockItem.status == status)
+    rows = (await s.scalars(q)).all()
+    return [{"id": r.id, "status": r.status, "preview": _mask(r.secret), "order_id": r.order_id} for r in rows]
+
+
+async def delete_stock_item(s: AsyncSession, sku: str, item_id: int) -> None:
+    product = await get_product_by_sku(s, sku)
+    item = await s.get(StockItem, item_id)
+    if item is None or item.product_id != product.id:
+        raise NotFoundError("Item stok tidak ditemukan")
+    if item.status != StockStatus.AVAILABLE:
+        raise ConflictError("Hanya stok berstatus tersedia yang bisa dihapus", code="stock_not_available")
+    await s.delete(item)

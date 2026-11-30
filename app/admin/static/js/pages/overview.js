@@ -18,6 +18,8 @@ export async function render({ view, navigate, refreshBell }) {
   let alive = true;
 
   const head = h("div", { class: "greeting" }, h("h1", { text: `${greeting()}, Admin` }), h("p", { class: "muted", text: "Pantau penjualan, pembayaran, dan antrean yang perlu Anda tangani." }));
+  const stamp = h("p", { class: "muted", text: "" });
+  head.append(stamp);
   const body = h("div", { class: "stack" });
   view.replaceChildren(head, body);
   body.replaceChildren(...skeletons(3));
@@ -38,6 +40,7 @@ export async function render({ view, navigate, refreshBell }) {
   }
 
   function paint(d) {
+    stamp.textContent = `Versi aplikasi: build ${d.build || "tidak diketahui"}`;
     const r = d.revenue;
     const hero = h("section", { class: "hero span-4" },
       h("span", { class: "label", text: "Pendapatan 30 hari" }),
