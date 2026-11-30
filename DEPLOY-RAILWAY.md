@@ -32,6 +32,7 @@ TELEGRAM_WEBHOOK_SECRET=<acak, 16+ karakter, A-Z a-z 0-9 _ ->
 ADMIN_API_TOKEN=<acak, 24+ karakter>
 PAYMENT_HMAC_SECRET=<acak, 24+ karakter>
 PAYMENT_PROVIDERS=qris_static,stars
+PORT=8000
 PUBLIC_BASE_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
 DATABASE_URL=sqlite+aiosqlite:///./data/app.db
 FORWARDED_ALLOW_IPS=*
@@ -47,7 +48,7 @@ SUPPORT_USERNAME=<username admin tanpa @>
 Catatan variabel:
 - `RAILWAY_RUN_UID=0`: volume Railway dimiliki root, sedangkan image berjalan sebagai user `app`; tanpa ini SQLite gagal menulis.
 - `FORWARDED_ALLOW_IPS=*`: aman di Railway karena container hanya bisa dijangkau lewat proxy mereka. Jangan pakai `*` di tempat lain.
-- `PORT` dan `HOST` diatur Railway/Dockerfile; jangan diisi.
+- `PORT=8000`: isi eksplisit, dan pakai port yang sama (8000) saat Generate Domain. Tanpa ini Railway bisa memberi port acak dan domain menghasilkan 502. `HOST` sudah `0.0.0.0` dari Dockerfile; jangan diisi.
 - `PAYMENT_PROVIDERS`: `mock` ditolak di produksi. Pakai `stars`, atau tambah `midtrans` (isi `MIDTRANS_SERVER_KEY`, `MIDTRANS_BASE_URL=https://api.midtrans.com`).
 - Untuk AI gratis: `AI_PROVIDER=orchestrated` + `GROQ_API_KEY`/`GEMINI_API_KEY`/`NIM_API_KEY`.
 
