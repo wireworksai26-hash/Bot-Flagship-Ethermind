@@ -212,7 +212,7 @@
           } }, label)))
       : null;
     draw();
-    view.replaceChildren(h("div", { class: "search" }, icon("search"), input), chips, list);
+    view.replaceChildren(...[h("div", { class: "search" }, icon("search"), input), chips, list].filter(Boolean));
   }
 
   // ---- Keranjang ----
