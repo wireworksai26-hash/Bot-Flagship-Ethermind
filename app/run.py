@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
+from pathlib import Path
 
 import uvicorn
 
@@ -26,6 +28,24 @@ def setup_logging(prod: bool) -> None:
         handler.addFilter(RequestIdFilter())
     for noisy in ("aiosqlite", "httpx", "httpcore", "aiogram.event", "aiogram.dispatcher"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def check_sqlite_writable(url: str) -> None:
+    """Gagal cepat dengan pesan jelas bila folder database SQLite tidak bisa ditulis (mis. volume milik root di Railway)."""
+    if not url.startswith("sqlite") or ":memory:" in url or ":///" not in url:
+        return
+    target = Path(url.split(":///", 1)[1].split("?", 1)[0]).resolve()
+    folder = target.parent
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ConfigError(f"Folder database {folder} tidak bisa dibuat: {exc}") from None
+    if not os.access(folder, os.W_OK | os.X_OK):
+        uid = os.getuid() if hasattr(os, "getuid") else "?"
+        raise ConfigError(
+            f"Folder database {folder} tidak bisa ditulis oleh user proses (uid {uid}). "
+            "Di Railway: set variabel RAILWAY_RUN_UID=0 dan pastikan mount path volume sama dengan folder ini (/srv/data)."
+        )
 
 
 def _build(settings):
@@ -94,6 +114,11 @@ def main(argv: list[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 2
     setup_logging(settings.is_prod)
+    try:
+        check_sqlite_writable(settings.database_url)
+    except ConfigError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     if mode == "migrate":
         from app.migrate import upgrade_async
 

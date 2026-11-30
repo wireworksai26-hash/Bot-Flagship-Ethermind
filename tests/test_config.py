@@ -103,3 +103,21 @@ async def test_database_dialect_is_what_tests_claim(db):
             assert "PostgreSQL" in (await s.scalar(text("select version()")))
         else:
             assert await s.scalar(text("select sqlite_version()"))
+
+
+def test_check_sqlite_writable_creates_missing_folder_and_rejects_bad_path(tmp_path):
+    from app.config import ConfigError
+    from app.run import check_sqlite_writable
+
+    check_sqlite_writable("sqlite+aiosqlite:///:memory:")
+    check_sqlite_writable("postgresql+asyncpg://u:p@h/db")
+    new_dir = tmp_path / "belum" / "ada"
+    check_sqlite_writable(f"sqlite+aiosqlite:///{new_dir}/app.db")
+    assert new_dir.is_dir()
+
+    blocker = tmp_path / "berkas"
+    blocker.write_text("x")
+    import pytest
+
+    with pytest.raises(ConfigError):
+        check_sqlite_writable(f"sqlite+aiosqlite:///{blocker}/sub/app.db")
