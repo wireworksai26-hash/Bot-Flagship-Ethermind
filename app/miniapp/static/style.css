@@ -336,3 +336,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, dialog:focus-vi
 .stat { display: grid; gap: 2px; padding: 12px; border-radius: var(--radius-inset); background: var(--inset); text-align: center; }
 .stat strong { font-size: 18px; }
 @media (max-width: 380px) { .tab { font-size: 10px; padding: 4px 2px; } }
+
+.notice { display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--radius-inset); background: var(--warn-bg); color: var(--warn-fg); }
+.notice p { margin: 0; color: inherit; opacity: 0.9; }

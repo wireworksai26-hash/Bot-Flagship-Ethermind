@@ -62,6 +62,14 @@
     return h("span", { class: `badge ${tone}`.trim(), text: label });
   };
 
+  // Pembeli sudah menekan "Saya sudah bayar": tampilkan "menunggu verifikasi admin" sampai statusnya berubah.
+  const claimed = {
+    has: (id) => store.get(`claimed:${id}`) === "1",
+    mark: (id) => store.set(`claimed:${id}`, "1"),
+  };
+  const waitingVerify = (o) => o.status === "pending" && claimed.has(o.id);
+  const orderBadge = (o) => (waitingVerify(o) ? h("span", { class: "badge warn", text: "Menunggu verifikasi admin" }) : badge(o.status));
+
   // ---- Tema: ikut Telegram, bisa diganti, tersimpan bila penyimpanan lokal tersedia ----
   const store = {
     get: (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } },
@@ -311,7 +319,8 @@
     if (!o) return;
     const pending = o.status === "pending";
     const done = o.status === "paid" || o.status === "fulfilled";
-    const status = h("div", { class: "status-line" }, pending ? h("span", { class: "pulse", "aria-hidden": "true" }) : null, badge(o.status));
+    const waiting = waitingVerify(o);
+    const status = h("div", { class: "status-line" }, pending ? h("span", { class: "pulse", "aria-hidden": "true" }) : null, orderBadge(o));
     const parts = [
       h("div", { class: "grabber", "aria-hidden": "true" }),
       h("div", { class: "row" }, h("h2", { id: "sheet-title", tabindex: "-1", autofocus: true, text: "Pembayaran" }), status),
@@ -320,7 +329,12 @@
         h("div", { class: "row" }, h("span", { class: "muted", text: "Total" }), h("span", { class: "total tnum", text: money(o.total, o.currency) })),
         pending ? h("div", { class: "row" }, h("span", { class: "muted", text: "Sisa waktu" }), h("span", { class: "countdown", "data-countdown": true, text: mmss(remaining(o)) })) : null),
     ];
-    if (pending && o.currency === "IDR" && o.payment && o.payment.has_qr) {
+    if (waiting) {
+      parts.push(h("div", { class: "notice", role: "status" },
+        h("strong", { text: "Pembayaran Anda sedang diverifikasi admin" }),
+        h("p", { class: "muted", text: "Admin sudah diberi tahu dan akan mengecek pembayaran masuk. Produk dikirim ke chat bot begitu terkonfirmasi. Jendela ini otomatis diperbarui; Anda boleh menutupnya." })));
+    }
+    if (!waiting && pending && o.currency === "IDR" && o.payment && o.payment.has_qr) {
       parts.push(h("img", { class: "qr", "data-qr": true, alt: "Kode QRIS untuk membayar pesanan ini", width: 260, height: 260 }));
     }
     if (o.payment && o.payment.instructions && pending) parts.push(h("p", { class: "muted", text: o.payment.instructions }));
@@ -328,15 +342,20 @@
     if (o.status === "needs_review") parts.push(h("p", { text: "Pembayaran sedang ditinjau admin. Anda akan dihubungi lewat bot." }));
 
     if (pending && o.payment && o.payment.provider === "qris_static") {
-      parts.push(h("button", { type: "button", class: "btn block", onclick: (e) => guarded(async () => {
-        e.currentTarget.disabled = true;
-        try {
-          const r = await api(`/orders/${o.id}/claim-paid`, { method: "POST" });
-          toast(r.result === "cooldown" ? "Admin sudah diberi tahu. Mohon tunggu sebentar." : "Admin diberi tahu. Pesanan diproses setelah pembayaran terkonfirmasi.");
-        } finally {
-          setTimeout(() => { e.currentTarget.disabled = false; }, 5000);
-        }
-      }) }, "Saya sudah bayar"));
+      if (waiting) {
+        parts.push(h("button", { type: "button", class: "btn block", disabled: true }, "Menunggu verifikasi admin"));
+      } else {
+        parts.push(h("button", { type: "button", class: "btn block", onclick: (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          guarded(async () => {
+            await api(`/orders/${o.id}/claim-paid`, { method: "POST" });
+            claimed.mark(o.id);
+            paintSheet();
+            toast("Admin diberi tahu");
+          }).then((ok) => { if (ok === null) btn.disabled = false; });
+        } }, "Saya sudah bayar"));
+      }
     }
     if (pending && o.currency === "XTR") {
       parts.push(h("button", { type: "button", class: "btn block", onclick: () => guarded(() => payStars(o.id)) }, "Bayar dengan Stars"));
@@ -365,7 +384,7 @@
     if (!rows.length) return view.replaceChildren(empty("receipt", "Belum ada pesanan", "Pesanan Anda akan tampil di sini."));
     view.replaceChildren(...rows.map((o) =>
       h("article", { class: "card" },
-        h("div", { class: "row" }, h("h3", { text: o.id }), badge(o.status)),
+        h("div", { class: "row" }, h("h3", { text: o.id }), orderBadge(o)),
         h("ul", { class: "lines" }, ...o.lines.map((l) => h("li", {}, h("span", { text: `${l.name} x${l.qty}` }), h("span", { class: "tnum", text: money(l.line_total, o.currency) })))),
         h("hr", { class: "divider" }),
         h("div", { class: "row" }, h("span", { class: "muted", text: new Date(o.created_at).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) }), h("span", { class: "price tnum", text: money(o.total, o.currency) })),
