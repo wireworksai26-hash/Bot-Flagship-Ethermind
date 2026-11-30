@@ -28,7 +28,7 @@ class Form(StatesGroup):
 
 
 def _cancel_row() -> list[InlineKeyboardButton]:
-    return [InlineKeyboardButton(text="Batal", callback_data="svc:cancel")]
+    return [InlineKeyboardButton(text="↩️ Batal", callback_data="svc:cancel")]
 
 
 def _category_kb() -> InlineKeyboardMarkup:
@@ -43,7 +43,7 @@ def _category_kb() -> InlineKeyboardMarkup:
 async def cmd_start_form(message: Message, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(Form.category)
-    await message.answer("Jasa apa yang Anda butuhkan?", reply_markup=_category_kb())
+    await message.answer("🛠️ Jasa apa yang Anda butuhkan?", reply_markup=_category_kb())
 
 
 @router.callback_query(F.data == "svc:new")
@@ -85,7 +85,7 @@ async def got_title(message: Message, state: FSMContext) -> None:
             return await _retry(message, exc)
     await state.update_data(title=message.text)
     await state.set_state(Form.details)
-    await message.answer("Jelaskan kebutuhan Anda selengkap mungkin (10-2000 karakter).")
+    await message.answer("📝 Jelaskan kebutuhan Anda selengkap mungkin (10-2000 karakter).")
 
 
 @router.message(StateFilter(Form.details), F.text)
@@ -97,7 +97,7 @@ async def got_details(message: Message, state: FSMContext) -> None:
             return await _retry(message, exc)
     await state.update_data(details=message.text)
     await state.set_state(Form.budget)
-    await message.answer("Perkiraan anggaran? Contoh: 1500000, 1,5jt, atau 750rb. Ketik 'lewati' jika belum ada.")
+    await message.answer("💰 Perkiraan anggaran? Contoh: 1500000, 1,5jt, atau 750rb. Ketik 'lewati' jika belum ada.")
 
 
 @router.message(StateFilter(Form.budget), F.text)
@@ -110,7 +110,7 @@ async def got_budget(message: Message, state: FSMContext) -> None:
             return await _retry(message, ValidationFailed("Anggaran tidak terbaca."))
     await state.update_data(budget=budget)
     await state.set_state(Form.contact)
-    await message.answer("Kontak yang bisa dihubungi (username Telegram, email, atau nomor WhatsApp).")
+    await message.answer("📞 Kontak yang bisa dihubungi (username Telegram, email, atau nomor WhatsApp).")
 
 
 @router.message(StateFilter(Form.contact), F.text)
@@ -124,7 +124,7 @@ async def got_contact(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     await state.set_state(Form.confirm)
     kb = InlineKeyboardBuilder()
-    kb.row(InlineKeyboardButton(text="Kirim", callback_data="svc:send"), *_cancel_row())
+    kb.row(InlineKeyboardButton(text="📨 Kirim", callback_data="svc:send"), *_cancel_row())
     budget = format_idr(data["budget"]) if data.get("budget") else "belum ditentukan"
     await message.answer(
         f"Periksa permintaan Anda:\n\nKategori: {sr.CATEGORIES[data['category']]}\nJudul: {data['title']}\n"

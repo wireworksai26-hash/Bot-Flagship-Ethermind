@@ -60,7 +60,7 @@ async def start_checkout(
     if charge.provider == "qris_static" and existing is None:
         try:
             await ctx.notifier.alert_admins(
-                f"Pesanan baru {order.public_id} menunggu pembayaran QRIS: Rp{order.total:,}".replace(",", ".")
+                f"🔔 Pesanan baru {order.public_id} menunggu pembayaran QRIS: Rp{order.total:,}".replace(",", ".")
                 + f" Cek mutasi merchant, lalu /bayar {order.public_id}"
             )
         except Exception:

@@ -115,7 +115,7 @@ async def send_package(
     try:
         await ctx.notifier.send_message(
             tg_id,
-            f"Paket {tier.capitalize()} Anda siap. Berikut {len(files)} file dari {ctx.settings.store_name}. "
+            f"🎁 Paket {tier.capitalize()} Anda siap. Berikut {len(files)} file dari {ctx.settings.store_name}. "
             "Simpan baik-baik; hubungi admin bila ada yang tidak bisa dibuka.",
         )
         for f in files:

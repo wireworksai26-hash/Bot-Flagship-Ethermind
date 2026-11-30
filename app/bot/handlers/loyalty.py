@@ -32,7 +32,7 @@ async def my_points(message: Message, ctx: AppContext, identity: WebAppUser) -> 
     async with ctx.db.begin() as s:
         user = await upsert_user(s, identity.tg_id, identity.username, identity.first_name)
         total = await loyalty.total_points(s, user)
-    await message.answer(f"Poin Anda: {total}")
+    await message.answer(f"⭐ Poin Anda: {total}")
 
 
 @router.message(Command("top"))

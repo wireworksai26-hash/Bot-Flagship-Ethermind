@@ -23,6 +23,7 @@ PRODUCT_INTENT = re.compile(
 
 @dataclass
 class ProductFact:
+    id: int
     sku: str
     name: str
     kind: str
@@ -50,7 +51,7 @@ class ProductFact:
     def intro(self) -> str:
         return (self.description or "").strip().split("\n\n")[0]
 
-    def one_line(self) -> str:
+    def one_line(self) -> str:  # noqa: D102
         extra = f", {self.stock_text}" if self.stock_text else ""
         return f"{self.name} ({self.price_text}{extra})"
 
@@ -81,7 +82,7 @@ async def list_products(s: AsyncSession, limit: int = MAX_PRODUCTS) -> list[Prod
         stock = {pid: int(n) for pid, n in rows.all()}
     return [
         ProductFact(
-            sku=p.sku, name=p.name, kind=p.kind, price_idr=p.price_idr, price_stars=p.price_stars,
+            id=p.id, sku=p.sku, name=p.name, kind=p.kind, price_idr=p.price_idr, price_stars=p.price_stars,
             description=p.description or "", stock=(stock.get(p.id, 0) if p.kind == ProductKind.KEY else None),
         )
         for p in products

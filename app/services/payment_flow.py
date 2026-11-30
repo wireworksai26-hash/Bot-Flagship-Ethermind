@@ -15,11 +15,11 @@ ALERT_OUTCOMES = {Outcome.NEEDS_REVIEW, Outcome.DUPLICATE_CHARGE, Outcome.ORPHAN
 
 BUYER_MESSAGES = {
     Outcome.NEEDS_REVIEW: (
-        "Pembayaran untuk pesanan {pid} sudah kami terima, tetapi perlu ditinjau admin terlebih dahulu. "
+        "⏳ Pembayaran untuk pesanan {pid} sudah kami terima, tetapi perlu ditinjau admin terlebih dahulu. "
         "Kami akan menghubungi Anda. Jika ada kesalahan jumlah atau pesanan tidak bisa diproses, dana dikembalikan."
     ),
     Outcome.DUPLICATE_CHARGE: (
-        "Kami mendeteksi pembayaran ganda untuk pesanan {pid}. Pembayaran kedua akan dikembalikan oleh admin."
+        "⚠️ Kami mendeteksi pembayaran ganda untuk pesanan {pid}. Pembayaran kedua akan dikembalikan oleh admin."
     ),
 }
 
@@ -52,7 +52,7 @@ async def process_confirmed_payment(
         reason = result.order.review_reason if result.order else "pesanan tidak dikenal"
         try:
             await ctx.notifier.alert_admins(
-                f"Pembayaran perlu perhatian: {result.outcome.value} | pesanan {order_public_id} | "
+                f"⚠️ Pembayaran perlu perhatian: {result.outcome.value} | pesanan {order_public_id} | "
                 f"{amount} {currency} via {provider} | {reason or ''}"
             )
         except Exception:

@@ -18,9 +18,9 @@ async def free_text(message: Message, ctx: AppContext, identity: WebAppUser) -> 
     if ctx.features.ai and len((message.text or "").strip()) >= 3:
         await respond(message, ctx, identity)
         return
-    await message.answer("Pilih menu di bawah ya.", reply_markup=main_menu(ctx))
+    await message.answer("👇 Pilih menu di bawah ya.", reply_markup=main_menu(ctx))
 
 
 @router.message(StateFilter(None), F.text.startswith("/"))
 async def unknown_command(message: Message, ctx: AppContext) -> None:
-    await message.answer("Perintah tidak dikenal. Ketik /help untuk daftar perintah.", reply_markup=main_menu(ctx))
+    await message.answer("🤔 Perintah tidak dikenal. Ketik /help untuk daftar perintah.", reply_markup=main_menu(ctx))

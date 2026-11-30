@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Protocol
 
@@ -15,6 +15,10 @@ from app.config import Settings
 from app.errors import ConflictError, Forbidden, NotFoundError, ValidationFailed
 from app.models import KnowledgeChunk, KnowledgeDoc, Ticket, User
 from app.services.ai_tools import facts_block, is_product_question, list_products
+
+
+def kind_emoji(kind: str) -> str:
+    return {"key": "🔑", "link": "🔗", "file": "📄", "manual": "🛠️"}.get(kind, "🛍️")
 from app.services.persona import (  # noqa: F401  (SENTINEL dan UNKNOWN diekspor ulang untuk pemanggil lama)
     SENTINEL,
     UNKNOWN,
@@ -112,6 +116,8 @@ class Hit:
     score: float
     text: str
     doc_title: str
+    product_id: int | None = None
+    product_name: str | None = None
 
 
 # Pertanyaan umum "apa saja yang dijual": dijawab dengan daftar produk, bukan dicocokkan ke satu produk.
@@ -132,12 +138,12 @@ async def catalog_listing(s: AsyncSession, limit: int = 12) -> str | None:
     products = await list_products(s, limit + 1)
     if not products:
         return None
-    lines = ["Produk yang tersedia:"]
+    lines = ["🛍️ Produk yang tersedia:"]
     for i, p in enumerate(products[:limit], 1):
-        lines.append(f"{i}. {p.one_line()}")
+        lines.append(f"{i}. {kind_emoji(p.kind)} {p.one_line()}")
     if len(products) > limit:
-        lines.append("...dan lainnya di menu Katalog.")
-    lines.append("Buka menu Katalog atau tombol Mini App untuk memesan. Tanya nama produknya bila ingin detail.")
+        lines.append("➕ ...dan lainnya di menu Katalog.")
+    lines.append("👉 Buka menu Katalog atau tombol Mini App untuk memesan. Tanya nama produknya bila ingin detail.")
     return "\n".join(lines)
 
 
@@ -148,19 +154,21 @@ async def retrieve(s: AsyncSession, question: str, k: int = 3) -> list[Hit]:
     rows = (await s.scalars(select(KnowledgeChunk))).all()
     docs = {d.id: d.title for d in (await s.scalars(select(KnowledgeDoc))).all()}
     hits: list[Hit] = []
-    candidates: list[tuple[set[str], str, str]] = [(set(ch.tokens), ch.text, docs.get(ch.doc_id, "")) for ch in rows]
+    candidates: list[tuple[set[str], str, str, int | None, str | None]] = [
+        (set(ch.tokens), ch.text, docs.get(ch.doc_id, ""), None, None) for ch in rows
+    ]
     # Katalog produk aktif ikut dibaca, supaya pertanyaan harga/isi produk terjawab tanpa admin menulis FAQ.
     for p in await list_products(s):
         text = p.snippet()
         # Cocokkan hanya dengan nama dan deskripsi: kata "harga" di label tidak boleh membuat semua produk ikut cocok.
         toks = set(tokenize(f"{p.name}. {p.intro}"))
         if toks:
-            candidates.append((toks, text, "Katalog produk"))
-    for ct, text, title in candidates:
+            candidates.append((toks, text, "Katalog produk", p.id, p.name))
+    for ct, text, title, pid, pname in candidates:
         inter = len(q & ct)
         if inter:
             score = inter / math.sqrt(len(q) * len(ct))
-            hits.append(Hit(score=score, text=text, doc_title=title))
+            hits.append(Hit(score=score, text=text, doc_title=title, product_id=pid, product_name=pname))
     hits.sort(key=lambda h: h.score, reverse=True)
     return hits[:k]
 
@@ -227,12 +235,64 @@ def _neutralize(text: str) -> str:
 
 
 @dataclass
+class Action:
+    """Tombol yang menyertai jawaban: kind "cb" (callback bot) atau "web" (buka mini app)."""
+
+    kind: str
+    text: str
+    data: str = ""
+
+
+@dataclass
 class AIAnswer:
     text: str
     handoff: bool
     ticket_id: int | None = None
     score: float = 0.0
     source: str | None = None
+    actions: list[Action] = field(default_factory=list)
+
+
+_GREETING = re.compile(
+    r"^(halo|hallo|hai|hi|hello|hey|pagi|siang|sore|malam|selamat\s+(pagi|siang|sore|malam)|assalamu\W?alaikum|permisi|p|ping|tes|test)\b[^?]{0,25}$",
+    re.IGNORECASE,
+)
+_THANKS = re.compile(
+    r"^(.{0,12})(terima\s*kasih|makasih|thanks|thank\s+you|thx|mantap|sip|siap|ok|oke|okey|baik)\b[^?]{0,20}$", re.IGNORECASE
+)
+_ORDERS_INTENT = re.compile(
+    r"\b(pesanan\s+saya|pesananku|cek\s+pesanan|status\s+(pesanan|order)|riwayat\s+(pesanan|order)|order\s+saya|lacak\s+pesanan)\b",
+    re.IGNORECASE,
+)
+_MENU_INTENT = re.compile(r"\b(menu|mini\s*app|miniapp|buka\s+toko|mau\s+belanja)\b", re.IGNORECASE)
+
+
+def main_actions() -> list[Action]:
+    return [Action("web", "🚀 Buka Mini App"), Action("cb", "🛍️ Katalog produk", "cat"), Action("cb", "📦 Pesanan saya", "orders")]
+
+
+def smalltalk_answer(question: str, settings: Settings) -> AIAnswer | None:
+    """Sapaan, terima kasih, 'pesanan saya', dan 'menu' dijawab langsung dengan tombol, tanpa tiket ke admin."""
+    q = question.strip()
+    name = settings.store_name
+    if _GREETING.match(q):
+        return AIAnswer(
+            f"👋 Halo! Saya asisten {name} 🤖. Saya bisa bantu lihat produk dan harga, cek stok, atau menjawab pertanyaan Anda. "
+            "Cukup ketik langsung, atau pilih tombol di bawah 👇", False, None, 1.0, "Sapaan", main_actions())
+    if _ORDERS_INTENT.search(q):
+        return AIAnswer(
+            "📦 Status pesanan bisa dilihat di Pesanan saya. Pembayaran QRIS dikonfirmasi admin, dan produk dikirim ke chat ini begitu terkonfirmasi.",
+            False, None, 1.0, "Pesanan", [Action("cb", "📦 Pesanan saya", "orders"), Action("web", "🚀 Buka Mini App")])
+    if len(q) <= 40 and _MENU_INTENT.search(q):
+        return AIAnswer("✨ Ini pintasan yang bisa Anda pakai:", False, None, 1.0, "Menu", main_actions())
+    if len(q) <= 40 and _THANKS.match(q):
+        return AIAnswer("😊 Sama-sama! Kalau ada yang ingin ditanyakan lagi, ketik saja.", False, None, 1.0, "Terima kasih", [])
+    return None
+
+
+def product_actions(products: list[tuple[int, str]]) -> list[Action]:
+    acts = [Action("cb", f"🔍 Lihat {name}"[:60], f"p:{pid}:1") for pid, name in products[:6]]
+    return acts + [Action("web", "🚀 Buka Mini App")]
 
 
 def _normalize_question(question: str, max_chars: int) -> str:
@@ -276,10 +336,14 @@ async def answer_question(
     if should_escalate(persona, q):  # pemicu eskalasi: langsung ke manusia, tanpa memanggil model
         ticket = await _open_ticket(s, user, q, now)
         return AIAnswer(persona.handoff_text, True, ticket.id, 0.0)
+    small = smalltalk_answer(q, settings)
+    if small is not None:
+        return small
     if is_catalog_question(q):
         listing = await catalog_listing(s)
         if listing:
-            return AIAnswer(listing, False, None, 1.0, "Katalog produk")
+            facts = await list_products(s, 12)
+            return AIAnswer(listing, False, None, 1.0, "Katalog produk", product_actions([(f.id, f.name) for f in facts]))
     hits = await retrieve(s, q)
     if not hits or hits[0].score < settings.ai_min_score:
         ticket = await _open_ticket(s, user, q, now)
@@ -292,7 +356,8 @@ async def answer_question(
         return AIAnswer(persona.handoff_text, True, ticket.id, best.score)
     if raw:
         text = raw
-    return AIAnswer(text[:MAX_ANSWER], False, None, best.score, best.doc_title)
+    actions = product_actions([(best.product_id, best.product_name)]) if best.product_id else []
+    return AIAnswer(text[:MAX_ANSWER], False, None, best.score, best.doc_title, actions)
 
 
 async def _products_for(s: AsyncSession, question: str) -> str | None:

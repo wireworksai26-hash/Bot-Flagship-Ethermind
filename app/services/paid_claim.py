@@ -39,15 +39,15 @@ async def claim_paid(
 
     who = f"@{username}" if username else (first_name or str(tg_id))
     text = (
-        f"Pembeli {who} ({tg_id}) mengaku sudah bayar.\n"
-        f"Pesanan {order.public_id}: {format_money(order.total, order.currency)}\n"
+        f"🙋 Pembeli {who} ({tg_id}) mengaku sudah bayar.\n"
+        f"🧾 Pesanan {order.public_id}: {format_money(order.total, order.currency)}\n"
         "Cek mutasi merchant, lalu konfirmasi bila uang sudah masuk."
     )
     bot = bot or ctx.bot
     sent = 0
     if bot is not None:
         markup = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text="Konfirmasi lunas", callback_data=f"apay:{order.public_id}")]]
+            inline_keyboard=[[InlineKeyboardButton(text="✅ Konfirmasi lunas", callback_data=f"apay:{order.public_id}")]]
         )
         for admin_id in sorted(ctx.settings.admin_id_set):
             try:

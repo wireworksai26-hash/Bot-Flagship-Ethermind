@@ -14,14 +14,20 @@ from app.util import format_money
 log = logging.getLogger("bot")
 
 STATUS_LABEL = {
-    "pending": "menunggu pembayaran",
-    "paid": "sudah dibayar",
-    "fulfilled": "selesai dan terkirim",
-    "expired": "kedaluwarsa",
-    "cancelled": "dibatalkan",
-    "needs_review": "sedang ditinjau admin",
-    "refunded": "dikembalikan",
+    "pending": "⏳ menunggu pembayaran",
+    "paid": "✅ sudah dibayar",
+    "fulfilled": "📦 selesai dan terkirim",
+    "expired": "⌛ kedaluwarsa",
+    "cancelled": "❌ dibatalkan",
+    "needs_review": "🔎 sedang ditinjau admin",
+    "refunded": "↩️ dikembalikan",
 }
+
+KIND_EMOJI = {"key": "🔑", "link": "🔗", "file": "📄", "manual": "🛠️"}
+
+
+def kind_emoji(kind: str) -> str:
+    return KIND_EMOJI.get(kind, "🛍️")
 
 _BUDGET_RE = re.compile(r"^(\d+(?:[.,]\d+)?)\s*(jt|juta|rb|ribu|k)?$", re.IGNORECASE)
 
@@ -47,10 +53,10 @@ def local_time(order: Order, tz_name: str) -> str:
 
 
 def order_summary(order: Order) -> str:
-    lines = [f"Pesanan {order.public_id}", f"Status: {STATUS_LABEL.get(order.status, order.status)}"]
+    lines = [f"🧾 Pesanan {order.public_id}", f"Status: {STATUS_LABEL.get(order.status, order.status)}"]
     for ln in order.lines:
-        lines.append(f"- {ln.name} x{ln.qty} = {format_money(ln.line_total, order.currency)}")
-    lines.append(f"Total: {format_money(order.total, order.currency)}")
+        lines.append(f"{kind_emoji(ln.kind)} {ln.name} x{ln.qty} = {format_money(ln.line_total, order.currency)}")
+    lines.append(f"💰 Total: {format_money(order.total, order.currency)}")
     return "\n".join(lines)
 
 

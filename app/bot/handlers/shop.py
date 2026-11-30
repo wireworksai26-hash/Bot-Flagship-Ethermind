@@ -16,7 +16,7 @@ from aiogram.types import (
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from app.api.routes_miniapp import render_qr_png
-from app.bot.common import STATUS_LABEL, local_time, order_summary, reply
+from app.bot.common import STATUS_LABEL, kind_emoji, local_time, order_summary, reply
 from app.context import AppContext
 from app.errors import NotFoundError, ValidationFailed
 from app.models import Order, Product
@@ -36,7 +36,7 @@ log = logging.getLogger("bot.shop")
 router = Router(name="shop")
 
 
-def _back(cb_data: str = "menu", text: str = "Kembali") -> InlineKeyboardButton:
+def _back(cb_data: str = "menu", text: str = "⬅️ Kembali") -> InlineKeyboardButton:
     return InlineKeyboardButton(text=text, callback_data=cb_data)
 
 
@@ -47,13 +47,13 @@ async def catalog_view(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup]:
     kb = InlineKeyboardBuilder()
     if not products:
         kb.row(_back())
-        return "Belum ada produk yang dijual.", kb.as_markup()
+        return "😕 Belum ada produk yang dijual.", kb.as_markup()
     for p in products:
         price = format_idr(p.price_idr) if p.price_idr else f"{p.price_stars} Stars"
         habis = " (habis)" if p.kind == ProductKind.KEY and stock.get(p.id, 0) == 0 else ""
-        kb.row(InlineKeyboardButton(text=f"{p.name} - {price}{habis}"[:60], callback_data=f"p:{p.id}:1"))
+        kb.row(InlineKeyboardButton(text=f"{kind_emoji(p.kind)} {p.name} - {price}{habis}"[:60], callback_data=f"p:{p.id}:1"))
     kb.row(_back())
-    return "Pilih produk:", kb.as_markup()
+    return "🛍️ Pilih produk:", kb.as_markup()
 
 
 async def product_view(ctx: AppContext, product_id: int, qty: int) -> tuple[str, InlineKeyboardMarkup]:
@@ -64,16 +64,16 @@ async def product_view(ctx: AppContext, product_id: int, qty: int) -> tuple[str,
         stock = await catalog.available_stock(s, p.id) if p.kind == ProductKind.KEY else None
     cap = p.max_per_order if stock is None else max(0, min(p.max_per_order, stock))
     qty = max(1, min(qty, max(cap, 1)))
-    lines = [p.name, ""]
+    lines = [f"{kind_emoji(p.kind)} {p.name}", ""]
     if p.description:
         lines += [p.description, ""]
     if p.price_idr:
-        lines.append(f"Harga: {format_idr(p.price_idr)}")
+        lines.append(f"💵 Harga: {format_idr(p.price_idr)}")
     if p.price_stars:
-        lines.append(f"Harga: {p.price_stars} Stars")
+        lines.append(f"⭐ Harga: {p.price_stars} Stars")
     if stock is not None:
-        lines.append(f"Stok tersedia: {stock}")
-    lines.append(f"Jumlah: {qty}")
+        lines.append(f"📊 Stok tersedia: {stock}")
+    lines.append(f"🔢 Jumlah: {qty}")
     kb = InlineKeyboardBuilder()
     if cap >= 1:
         kb.row(
@@ -83,12 +83,12 @@ async def product_view(ctx: AppContext, product_id: int, qty: int) -> tuple[str,
         )
         providers = {c for pr in ctx.providers.values() for c in pr.currencies}
         if p.price_idr and "IDR" in providers:
-            kb.row(InlineKeyboardButton(text=f"Bayar QRIS {format_idr(p.price_idr * qty)}", callback_data=f"buy:{p.id}:{qty}:IDR"))
+            kb.row(InlineKeyboardButton(text=f"💳 Bayar QRIS {format_idr(p.price_idr * qty)}", callback_data=f"buy:{p.id}:{qty}:IDR"))
         if p.price_stars and "XTR" in providers:
-            kb.row(InlineKeyboardButton(text=f"Bayar {p.price_stars * qty} Stars", callback_data=f"buy:{p.id}:{qty}:XTR"))
+            kb.row(InlineKeyboardButton(text=f"⭐ Bayar {p.price_stars * qty} Stars", callback_data=f"buy:{p.id}:{qty}:XTR"))
     else:
-        lines.append("Stok habis.")
-    kb.row(_back("cat", "Kembali ke katalog"))
+        lines.append("🚫 Stok habis.")
+    kb.row(_back("cat", "⬅️ Kembali ke katalog"))
     return "\n".join(lines), kb.as_markup()
 
 
@@ -134,14 +134,14 @@ async def cb_product(cb: CallbackQuery, ctx: AppContext) -> None:
 def order_kb(ctx: AppContext, order: Order) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.row(
-        InlineKeyboardButton(text="Cek status", callback_data=f"st:{order.public_id}"),
-        InlineKeyboardButton(text="Batalkan", callback_data=f"cx:{order.public_id}"),
+        InlineKeyboardButton(text="🔄 Cek status", callback_data=f"st:{order.public_id}"),
+        InlineKeyboardButton(text="❌ Batalkan", callback_data=f"cx:{order.public_id}"),
     )
     idr = default_provider_for(ctx.providers, "IDR") if order.currency == "IDR" else None
     if idr is not None and idr.name == "qris_static":
-        kb.row(InlineKeyboardButton(text="Saya sudah bayar", callback_data=f"paid:{order.public_id}"))
+        kb.row(InlineKeyboardButton(text="✅ Saya sudah bayar", callback_data=f"paid:{order.public_id}"))
     if not ctx.settings.is_prod and "mock" in ctx.providers and order.currency == "IDR":
-        kb.row(InlineKeyboardButton(text="Simulasikan pembayaran (demo)", callback_data=f"sim:{order.public_id}"))
+        kb.row(InlineKeyboardButton(text="🧪 Simulasikan pembayaran (demo)", callback_data=f"sim:{order.public_id}"))
     kb.row(_back())
     return kb.as_markup()
 
@@ -168,9 +168,9 @@ async def cb_buy(cb: CallbackQuery, ctx: AppContext, identity: WebAppUser) -> No
             currency="XTR",
             prices=[LabeledPrice(label="Total", amount=order.total)],
         )
-        await cb.message.answer(f"Bayar lewat tagihan di atas sebelum {until} WIB.", reply_markup=order_kb(ctx, order))
+        await cb.message.answer(f"⭐ Bayar lewat tagihan di atas sebelum {until} WIB.", reply_markup=order_kb(ctx, order))
         return
-    demo = "\nMODE DEMO: QR ini contoh, pembayaran disimulasikan." if charge.provider == "mock" else ""
+    demo = "\n🧪 MODE DEMO: QR ini contoh, pembayaran disimulasikan." if charge.provider == "mock" else ""
     caption = f"{order_summary(order)}\n\n{charge.instructions}\nBerlaku sampai {until} WIB.{demo}"
     if charge.qr_payload:
         png = render_qr_png(charge.qr_payload)
@@ -199,7 +199,7 @@ async def cb_cancel(cb: CallbackQuery, ctx: AppContext, identity: WebAppUser) ->
         user = await upsert_user(s, identity.tg_id, identity.username, identity.first_name)
         order = await osvc.cancel_order(s, pid, user)
     await cb.answer("Pesanan dibatalkan.")
-    await cb.message.answer(f"Pesanan {order.public_id} dibatalkan.")
+    await cb.message.answer(f"❌ Pesanan {order.public_id} dibatalkan.")
 
 
 @router.callback_query(F.data.startswith("paid:"))
@@ -245,12 +245,12 @@ async def orders_list(event: Message | CallbackQuery, ctx: AppContext, identity:
     kb = InlineKeyboardBuilder()
     if not rows:
         kb.row(_back())
-        await reply(event, "Belum ada pesanan.", kb.as_markup())
+        await reply(event, "📭 Belum ada pesanan.", kb.as_markup())
         return
     for o in rows:
         kb.row(InlineKeyboardButton(text=f"{o.public_id} - {STATUS_LABEL.get(o.status, o.status)}"[:60], callback_data=f"o:{o.public_id}"))
     kb.row(_back())
-    await reply(event, "Pesanan terakhir Anda:", kb.as_markup())
+    await reply(event, "📦 Pesanan terakhir Anda:", kb.as_markup())
 
 
 @router.callback_query(F.data.startswith("o:"))
@@ -260,7 +260,7 @@ async def cb_order_detail(cb: CallbackQuery, ctx: AppContext, identity: WebAppUs
     await cb.answer()
     kb = InlineKeyboardBuilder()
     if order.status == OrderStatus.PENDING:
-        kb.row(InlineKeyboardButton(text="Batalkan", callback_data=f"cx:{order.public_id}"))
+        kb.row(InlineKeyboardButton(text="❌ Batalkan", callback_data=f"cx:{order.public_id}"))
     kb.row(_back("orders", "Kembali"))
     await reply(cb, order_summary(order), kb.as_markup(), edit=True)
 

@@ -59,11 +59,11 @@ async def _claim(db: Database, order_id: int, settings: Settings, now: datetime)
 
 
 def _compose(order: Order, secrets_by_product: dict[int, list[str]], products_payload: dict[int, str | None]):
-    texts: list[str] = [f"Pesanan {order.public_id} sudah dibayar. Terima kasih!"]
+    texts: list[str] = [f"🎉 Pesanan {order.public_id} sudah dibayar. Terima kasih! 🙏"]
     files: list[tuple[str, str]] = []
     manual = False
     for line in order.lines:
-        header = f"\n{line.name} x{line.qty}"
+        header = f"\n{ {"key": "🔑", "link": "🔗", "file": "📄"}.get(line.kind, "🛠️") } {line.name} x{line.qty}"
         if line.kind == ProductKind.KEY:
             secrets = secrets_by_product.get(line.product_id, [])
             texts.append(header + ":\n" + "\n".join(f"{i}. {sec}" for i, sec in enumerate(secrets, 1)))

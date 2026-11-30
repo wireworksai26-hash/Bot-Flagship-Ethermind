@@ -42,7 +42,7 @@ async def stats(message: Message, ctx: AppContext) -> None:
         rows = (await s.execute(select(Order.status, func.count(Order.id)).group_by(Order.status))).all()
         review = await s.scalar(select(func.count(Order.id)).where(Order.needs_refund.is_(True)))
         tickets = await s.scalar(select(func.count(Ticket.id)).where(Ticket.status == "open"))
-    lines = ["Ringkasan pesanan:"] + [f"- {st}: {n}" for st, n in sorted(rows)]
+    lines = ["📊 Ringkasan pesanan:"] + [f"- {st}: {n}" for st, n in sorted(rows)]
     lines += [f"Perlu refund/tinjauan: {review or 0}", f"Tiket terbuka: {tickets or 0}"]
     await message.answer("\n".join(lines))
 
@@ -62,13 +62,13 @@ async def show_order(message: Message, ctx: AppContext, command: CommandObject) 
 @router.message(Command("approve"))
 async def approve(message: Message, ctx: AppContext, command: CommandObject) -> None:
     order = await approve_and_deliver(ctx, _arg(command, "KODE"), actor=f"tg:{message.from_user.id}")
-    await message.answer(f"Disetujui. Status: {order.status}")
+    await message.answer(f"✅ Disetujui. Status: {order.status}")
 
 
 @router.message(Command("bayar"))
 async def mark_paid(message: Message, ctx: AppContext, command: CommandObject) -> None:
     order = await mark_paid_manual(ctx, _arg(command, "KODE"), actor=f"tg:{message.from_user.id}")
-    await message.answer(f"Pesanan {order.public_id} ditandai lunas. Status: {order.status}")
+    await message.answer(f"✅ Pesanan {order.public_id} ditandai lunas. Status: {order.status}")
 
 
 @router.callback_query(F.data.startswith("apay:"))
@@ -86,13 +86,13 @@ async def refund(message: Message, ctx: AppContext, command: CommandObject) -> N
     if not parts:
         raise ValidationFailed("Format: /refund KODE [manual]")
     order = await refund_order(ctx, parts[0], manual_done=len(parts) > 1 and parts[1] == "manual", actor=f"tg:{message.from_user.id}")
-    await message.answer(f"Pesanan {order.public_id} ditandai refund ({format_money(order.total, order.currency)}).")
+    await message.answer(f"↩️ Pesanan {order.public_id} ditandai refund ({format_money(order.total, order.currency)}).")
 
 
 @router.message(Command("fulfill"))
 async def fulfill(message: Message, ctx: AppContext, command: CommandObject) -> None:
     order = await fulfill_order(ctx, _arg(command, "KODE"), actor=f"tg:{message.from_user.id}")
-    await message.answer(f"Pesanan {order.public_id} ditandai selesai.")
+    await message.answer(f"📦 Pesanan {order.public_id} ditandai selesai.")
 
 
 @router.message(Command("tiket"))
